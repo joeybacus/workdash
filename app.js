@@ -48,6 +48,23 @@ async function copyText(text, okMsg) {
   catch { toast("The browser didn't allow copying. Click on the page first, then try again.", "bad"); }
 }
 
+// ------------------------------------------------------------------ theme
+// ◐ in the header cycles Auto (follow the computer) → Dark → Light. Remembered in this browser only.
+const THEME_KEY = "workdash.theme";
+function currentTheme() {
+  try { const t = localStorage.getItem(THEME_KEY); return t === "dark" || t === "light" ? t : "auto"; } catch { return "auto"; }
+}
+function setTheme(t) {
+  if (t === "auto") document.documentElement.removeAttribute("data-theme");
+  else document.documentElement.setAttribute("data-theme", t);
+  try { if (t === "auto") localStorage.removeItem(THEME_KEY); else localStorage.setItem(THEME_KEY, t); } catch { /* private window */ }
+  const b = $("#btn-theme");
+  if (b) {
+    b.textContent = { auto: "◐", dark: "☾", light: "☀" }[t];
+    b.title = { auto: "Theme: follows this computer (click for dark)", dark: "Theme: dark (click for light)", light: "Theme: light (click to follow this computer)" }[t];
+  }
+}
+
 // ------------------------------------------------------------------ backend
 /* Two ways to reach the OPD Schedule Web App:
    1. fetch POST (normal), and
@@ -779,6 +796,9 @@ function wire() {
     renderAll(true);
     syncDay();
   };
+  const themeBtn = $("#btn-theme");   // may be missing for a moment if the browser still has the old page cached
+  if (themeBtn) themeBtn.onclick = () => setTheme({ auto: "dark", dark: "light", light: "auto" }[currentTheme()]);
+  setTheme(currentTheme());
   $("#btn-reload").onclick = () => loadAll();
   $("#btn-settings").onclick = openSettings;
   $("#btn-add").onclick = () => { const t = $("#paste").value; if (t.trim()) { addFromBlock(t); $("#paste").value = ""; } };

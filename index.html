@@ -7,6 +7,8 @@
   <title>WorkDash · Neuro OPD</title>
   <link rel="icon" type="image/png" href="logo.png">
   <link rel="stylesheet" href="style.css">
+  <script>/* apply the saved theme before the page paints, so it doesn't flash light first */
+    try { var t = localStorage.getItem("workdash.theme"); if (t === "dark" || t === "light") document.documentElement.setAttribute("data-theme", t); } catch (e) {}</script>
 </head>
 <body>
   <header class="top">
@@ -16,6 +18,7 @@
     <span class="grow"></span>
     <span id="mode" class="badge" hidden>DEMO · made-up patients</span>
     <span id="status" class="muted small"></span>
+    <button id="btn-theme" class="icon" title="Theme: follows this computer" aria-label="Theme">◐</button>
     <button id="btn-reload" class="icon" title="Reload from Google Sheets" aria-label="Reload">⟳</button>
     <button id="btn-settings" class="icon" title="Settings" aria-label="Settings">⚙</button>
   </header>
