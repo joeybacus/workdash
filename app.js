@@ -381,7 +381,12 @@ function renderSchedule() {
     ${probs.length ? `<details class="problems"><summary>Schedule problems (${probs.length})</summary>${probs.map(p => `<div>${esc(p)}</div>`).join("")}</details>` : ""}`;
   requestAnimationFrame(() => {
     const c = $("#sched-list"), el = c && (c.querySelector("details[open]") || c.querySelector("[data-next]"));
-    if (el) c.scrollTop = el.offsetTop - 26;
+    if (!el) return;
+    // Land on a row edge, just under the sticky year label, so no row shows half-hidden behind it.
+    // Show one past Tuesday above "next" for context, unless a just-decked date is open.
+    const prev = !el.open && el.previousElementSibling && el.previousElementSibling.tagName === "DETAILS" ? el.previousElementSibling : null;
+    const target = prev || el, yr = c.querySelector(".yr");
+    c.scrollTop = Math.max(0, target.offsetTop - (yr ? yr.offsetHeight : 0));
   });
 }
 
