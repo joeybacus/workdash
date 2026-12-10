@@ -93,7 +93,7 @@ async function callGoogle(body) {
   }
   throw new Error(last && last.message === "not json"
     ? "Unexpected reply from Google - check the Web app URL in Settings."
-    : "Couldn't reach Google. Check the internet connection.");
+    : "Couldn't reach Google. Check the internet connection, or open Settings (⚙) → Test connection.");
 }
 
 async function api(action, payload = {}) {
@@ -667,6 +667,8 @@ function openSettings() {
     <div class="box"><h4>Connection</h4>
       <label class="f">Web app URL<input type="url" data-s="url" value="${esc(S.url)}"></label>
       <label><input type="checkbox" data-s="demo" ${S.demo ? "checked" : ""}> Demo mode (made-up patients, nothing is sent to Google)</label>
+      <div class="actions"><button id="st-test">Test connection</button></div>
+      <div id="st-test-out"></div>
     </div>
     <div class="box"><h4>Logsheet defaults</h4><div class="grid2">
       ${txt("resident", "Resident")}${txt("consultant", "Consultant")}${txt("disposition", "Disposition")}${txt("followup", "Default follow-up")}</div></div>
@@ -682,6 +684,11 @@ function openSettings() {
     d.onclick = ev => {
       const t = ev.target;
       if (t.hasAttribute("data-close")) closeDialog();
+      if (t.id === "st-test") {
+        const url = $("[data-s=url]", d).value.trim();
+        t.disabled = true;
+        connectionTest(url, $("#st-test-out", d)).finally(() => { t.disabled = false; });
+      }
       if (t.id === "st-forget") {
         if (!confirm("Remove the Web app URL and settings from this browser? Patient data in the Google Sheet is not touched.")) return;
         try { localStorage.removeItem(LS_KEY); } catch { /* ignore */ }
@@ -699,6 +706,47 @@ function openSettings() {
       }
     };
   });
+}
+
+/** Settings → Test connection: checks, one by one, what this computer can reach, so a screenshot
+    of the result says where the connection breaks (network block vs. browser vs. address). */
+async function connectionTest(url, out) {
+  const rows = [];
+  const show = () => {
+    out.innerHTML = `<ul class="conn-test">${rows.map(r =>
+      `<li><b>${r.ok === null ? "…" : r.ok ? "✓" : "✗"}</b> ${esc(r.label)}${r.note ? ` <span class="hint">${esc(r.note)}</span>` : ""}</li>`).join("")}</ul>`;
+  };
+  const step = async (label, fn) => {
+    const row = { label, ok: null, note: "" }; rows.push(row); show();
+    const t0 = performance.now();
+    try { row.note = (await fn()) || ""; row.ok = true; } catch (e) { row.ok = false; row.note = e && e.message || String(e); }
+    row.note = `${row.note} (${((performance.now() - t0) / 1000).toFixed(1)} s)`.trim();
+    show(); return row.ok;
+  };
+  const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("no answer")), ms))]);
+  const reach = u => withTimeout(fetch(u, { mode: "no-cors", cache: "no-store" }), 20000).then(() => "reachable", e => { throw new Error(e.message === "no answer" ? "no answer" : "blocked"); });
+
+  rows.push({ label: `Browser: ${navigator.userAgent.match(/(Edg|Chrome|Firefox|Version)\/[\d.]+/g)?.join(" ") || navigator.userAgent.slice(0, 60)}`, ok: navigator.onLine, note: navigator.onLine ? "online" : "offline" });
+  const goodUrl = /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url);
+  rows.push({ label: "Web app address in Settings", ok: goodUrl, note: goodUrl ? `ends …${url.slice(-12, -5)}` : "missing or wrong - open the setup link in this browser" });
+  show();
+  if (!goodUrl) return;
+  const g = await step("Google (www.google.com)", () => reach("https://www.google.com/generate_204"));
+  const sg = await step("Google Apps Script (script.google.com)", () => reach("https://script.google.com/favicon.ico"));
+  const su = await step("Google script replies (script.googleusercontent.com)", () => reach("https://script.googleusercontent.com/favicon.ico"));
+  const saved = S.url; S.url = url;
+  const body = JSON.stringify({ action: "schedule" });
+  let p, s;
+  try {
+    p = await step("Normal route (POST)", async () => { const js = await withTimeout(viaFetch(body), 60000); if (!js.ok) throw new Error(js.error || "Google said no"); return "answered"; });
+    s = await step("Backup route (script tag)", async () => { const js = await withTimeout(viaScriptTag(body), 60000); if (!js.ok) throw new Error(js.error || "Google said no"); return "answered"; });
+  } finally { S.url = saved; }
+  let verdict;
+  if (p || s) verdict = "WorkDash can reach your Google Sheet from this computer. Press ⟳ to load.";
+  else if (!g) verdict = "This computer can't reach Google at all - check the internet connection.";
+  else if (!sg || !su) verdict = "This network (or a browser extension) blocks Google Apps Script. Try another network, such as your phone's hotspot, or ask IT to allow script.google.com and script.googleusercontent.com.";
+  else verdict = "Google is reachable but the Web app didn't answer - the address in Settings may be wrong. Open your setup link in this browser again.";
+  out.insertAdjacentHTML("beforeend", `<div class="hint"><b>${esc(verdict)}</b></div>`);
 }
 
 const PRESCRIBER_KEYS = ["prescriber", "license_no", "s2_no", "s2_issued", "s2_validity", "ptr_no", "prescriber_address"];

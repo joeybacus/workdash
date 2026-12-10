@@ -144,3 +144,8 @@ dialog::backdrop { background: rgba(15,23,42,.45); }
 #toasts { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; z-index: 50; width: min(560px, 92vw); }
 .toast { background: #1e293b; color: #fff; padding: 10px 14px; border-radius: 9px; box-shadow: 0 8px 24px rgba(0,0,0,.2); font-size: 13px; }
 .toast.ok { background: #166534; } .toast.warn { background: #92400e; } .toast.bad { background: #991b1b; }
+
+/* Settings → Test connection */
+.conn-test { list-style: none; margin: 8px 0; padding: 0; font-size: 14px; }
+.conn-test li { padding: 3px 0; }
+.conn-test b { display: inline-block; width: 1.2em; }
