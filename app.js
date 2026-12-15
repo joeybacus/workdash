@@ -22,7 +22,7 @@ const connected = () => S.demo || S.url;
 // ------------------------------------------------------------------ state
 const state = {
   date: WD.today(), visits: [], patients: new Map(), schedule: null, sel: null, plan: null,
-  justDecked: null, print: {}, loading: false, notes: [], notesOn: true, panel: null,
+  justDecked: null, print: {}, loading: false, notes: [], notesOn: true, panel: null, loaded: false,
 };
 const todays = () => state.visits.filter(v => v.visit_date === WD.iso(state.date)).sort((a, b) => (+a.seq || 0) - (+b.seq || 0));
 const selected = () => state.visits.find(v => v.id === state.sel) || null;
@@ -134,37 +134,165 @@ const PATIENT_FIELDS = ["hospital_no", "last", "first", "middle", "sex", "birthd
   "logged", "room", "adm_dx", "dx"];
 const pick = (o, fields) => Object.fromEntries(fields.map(f => [f, o[f] === null || o[f] === undefined ? "" : String(o[f])]));
 
-const saveTimers = {};
-function saveVisit(v, now = false) {
-  clearTimeout(saveTimers[v.id]);
-  const go = async () => {
-    delete saveTimers[v.id];
-    try { await api("wd_save", { visit: pick(v, VISIT_FIELDS) }); setStatus(`Saved ${new Date().toLocaleTimeString()}`); }
-    catch (e) { toast(`Not saved: ${e.message}`, "bad", 9000); }
-    if (v.visit_date === WD.iso(state.date)) queueSync();
-  };
-  if (now) return go();
-  saveTimers[v.id] = setTimeout(go, 600);
+// ------------------------------------------------------------------ safety copy of unsaved typing
+/* Everything typed is kept in this browser until Google confirms it was saved, then removed. So a reload,
+   the Back button or a lost connection doesn't lose it: the next load puts it back and sends it.
+   One entry per item, and tied to the connected sheet, so it can never be sent to another doctor's sheet.
+     v:<visit id>    {new, f: {changed fields}, b: {what row bookkeeping was before}}
+     p:<patient key> the patient's details          n:<note id> {hospital_no, name, f: {changed fields}}
+     f:<visit id>    what was filled in under Print forms, kept FORMS_DAYS days    paste: the "Add a patient" box */
+const KEEP = "workdash.keep.", FORMS_DAYS = 3;
+const scope = () => { let h = 5381; for (const c of S.demo ? "demo" : S.url || "") h = (h * 33 + c.charCodeAt(0)) >>> 0; return `${KEEP}${h.toString(36)}.`; };
+const keptMem = new Map();                                      // same data, for when the browser refuses storage
+const keep = {
+  set(k, val) { const key = scope() + k, t = JSON.stringify(val); keptMem.set(key, t); try { localStorage.setItem(key, t); } catch { /* full or private window */ } },
+  get(k) { const key = scope() + k; let t = null; try { t = localStorage.getItem(key); } catch { /* ignore */ } t = t ?? keptMem.get(key); try { return t ? JSON.parse(t) : null; } catch { return null; } },
+  del(k) { const key = scope() + k; keptMem.delete(key); try { localStorage.removeItem(key); } catch { /* ignore */ } },
+  list(type) {                                                  // ids of one type
+    const pre = scope() + type, all = new Set(keptMem.keys());
+    try { for (let i = 0; i < localStorage.length; i++) all.add(localStorage.key(i)); } catch { /* ignore */ }
+    return [...all].filter(k => k.startsWith(pre)).map(k => k.slice(pre.length));
+  },
+  clearAll() { try { Object.keys(localStorage).filter(k => k.startsWith(KEEP)).forEach(k => localStorage.removeItem(k)); } catch { /* ignore */ } keptMem.clear(); },
+};
+const unsentCount = () => keep.list("v:").length + keep.list("p:").length + keep.list("n:").length;
+let outage = false;
+function saveFailed(e) {
+  if (!outage) toast(`Not saved yet: ${e.message} Your typing is kept on this computer, and WorkDash keeps trying.`, "bad", 12000);
+  outage = true; showSaveState();
+}
+function saveWorked() {
+  if (outage && !unsentCount()) { outage = false; toast("Everything is saved now.", "ok"); }
+  showSaveState();
+}
+function showSaveState() {
+  const n = unsentCount();
+  setStatus(outage && n ? `⚠ ${n} not saved yet · trying again` : `Saved ${new Date().toLocaleTimeString()}`);
 }
 
+// ------------------------------------------------------------------ saving visits and patients
+const RETRY_MS = [4000, 8000, 15000, 30000];
+const SHEET_ROW = ["seq", "log_sig"];                           // bookkeeping: only put back if nobody changed it since
+const onServer = new Map();                                     // visit id -> what Google has
+const savedAt = new Map();                                      // "v:id" / "n:id" -> [when, what], for a load that was already running
+const jobs = new Map();                                         // key -> {timer, busy, again, tries}
+function keepVisit(v) {
+  const now = pick(v, VISIT_FIELDS), base = onServer.get(v.id);
+  if (!base) { keep.set(`v:${v.id}`, { new: true, f: now }); return; }
+  const f = Object.fromEntries(VISIT_FIELDS.filter(k => now[k] !== base[k]).map(k => [k, now[k]]));
+  keep.set(`v:${v.id}`, { f, b: Object.fromEntries(SHEET_ROW.map(k => [k, base[k]])) });
+}
+function visitSaved(sent) {
+  onServer.set(sent.id, sent); savedAt.set(`v:${sent.id}`, [Date.now(), sent]);
+  const v = state.visits.find(x => x.id === sent.id);
+  if (v && VISIT_FIELDS.some(k => pick(v, [k])[k] !== sent[k])) keepVisit(v); else keep.del(`v:${sent.id}`);
+}
+/* Runs one save at a time per item, and again until it works. send() returns false when nothing is left to send. */
+function saveJob(key, send, ms) {
+  const j = jobs.get(key) || { tries: 0 }; jobs.set(key, j);
+  clearTimeout(j.timer); j.send = send;
+  const run = async () => {
+    if (j.busy) { j.again = true; return; }
+    j.busy = true; j.again = false;
+    try { if (await j.send() !== false) { j.tries = 0; saveWorked(); } }
+    catch (e) { saveFailed(e); clearTimeout(j.timer); j.timer = setTimeout(run, RETRY_MS[Math.min(j.tries++, RETRY_MS.length - 1)]); }
+    finally { j.busy = false; if (j.again) run(); }
+  };
+  j.run = run;
+  if (ms) j.timer = setTimeout(run, ms); else return run();
+}
+function saveVisit(v, now = false) {
+  const id = v.id;
+  keepVisit(v);
+  return saveJob(`v:${id}`, async () => {
+    const cur = state.visits.find(x => x.id === id);
+    if (!cur) { keep.del(`v:${id}`); return false; }             // removed meanwhile
+    const sent = pick(cur, VISIT_FIELDS);
+    await api("wd_save", { visit: sent });
+    visitSaved(sent);
+    if (cur.visit_date === WD.iso(state.date)) queueSync();
+  }, now ? 0 : 600);
+}
+function savePatient(p, visit) {                                 // a patient's details, with the visit they were pasted for
+  const key = patientKey(p);
+  keep.set(`p:${key}`, pick(p, PATIENT_FIELDS));
+  if (visit) keepVisit(visit);
+  return saveJob(`p:${key}`, async () => {
+    const pat = keep.get(`p:${key}`); if (!pat) return false;
+    const cur = visit && state.visits.find(x => x.id === visit.id), sent = cur && pick(cur, VISIT_FIELDS);
+    await api("wd_save", { patient: pat, visit: sent || undefined });
+    if (JSON.stringify(keep.get(`p:${key}`)) === JSON.stringify(pat)) keep.del(`p:${key}`);
+    if (sent) { visitSaved(sent); queueSync(300); }
+  });
+}
+/* After a load: put back what Google doesn't have yet, and send it. */
+function restoreKept(startedAt) {
+  let n = 0;
+  for (const [key, [at, sent]] of savedAt) {                     // saved while the load was running: the reply may be older
+    if (at < startedAt) { savedAt.delete(key); continue; }
+    if (!key.startsWith("v:")) continue;
+    const v = state.visits.find(x => x.id === sent.id);
+    if (v) { Object.assign(v, sent); onServer.set(v.id, sent); }
+  }
+  for (const id of keep.list("v:")) {
+    const k = keep.get(`v:${id}`); let v = state.visits.find(x => x.id === id);
+    if (!k || (!v && !k.new)) { keep.del(`v:${id}`); continue; }   // the row was removed on another computer
+    if (!v) { v = { ...k.f }; state.visits.push(v); }
+    else {
+      const f = { ...k.f };
+      if (k.b && SHEET_ROW.some(x => String(v[x] ?? "") !== k.b[x])) SHEET_ROW.forEach(x => delete f[x]);
+      if (k.new && v.log_sig) SHEET_ROW.forEach(x => delete f[x]);
+      Object.assign(v, f);
+    }
+    n++; saveVisit(v, true);
+  }
+  for (const key of keep.list("p:")) {
+    const p = keep.get(`p:${key}`); if (!p) continue;
+    const full = { ...p, age: ageNum(p.age) };
+    state.patients.set(patientKey(p), full); n++; savePatient(full);
+  }
+  for (const id of keep.list("n:")) { const note = state.notes.find(x => x.id === id); if (note) { n++; sendNote(id); } }
+  return n;
+}
+function retryNow() { for (const j of jobs.values()) if (j.tries && !j.busy) { clearTimeout(j.timer); j.run(); } }
+
+let loadedScope = null, loadRetry = null, firstLoad = true;
 async function loadAll() {
   if (!connected()) { showSetup(); return; }
+  clearTimeout(loadRetry);
+  if (loadedScope !== scope()) {                                // another sheet: forget the old one's waiting saves here
+    for (const j of jobs.values()) clearTimeout(j.timer);
+    jobs.clear(); onServer.clear(); savedAt.clear();
+    if (loadedScope) { state.visits = []; state.notes = []; state.patients = new Map(); state.print = {}; state.panel = null; state.loaded = false; }
+    loadedScope = scope();
+  }
+  const here = loadedScope, startedAt = Date.now();
   state.loading = true;
   setStatus("Loading…");
   const [boot, sched] = await Promise.allSettled([api("wd_bootstrap"), api("schedule")]);
+  if (here !== scope()) return;                                 // the connection was changed meanwhile
+  let restored = 0;
   if (boot.status === "fulfilled") {
-    const running = new Map(Object.entries(saveTimers).filter(([, t]) => t).map(([id]) => [id, state.visits.find(v => v.id === id)]));
-    state.visits = boot.value.visits.map(v => running.get(v.id) || { ...v });        // keep edits that are still being saved
+    state.visits = boot.value.visits.map(v => ({ ...v }));
+    onServer.clear(); for (const v of state.visits) onServer.set(v.id, pick(v, VISIT_FIELDS));
     state.notesOn = Array.isArray(boot.value.notes);
-    mergeNotes(boot.value.notes || []);
+    mergeNotes(boot.value.notes || [], startedAt);
     // Patient Records rows; rows typed in by hand may have no hospital no. yet (kept under their name)
     state.patients = new Map(boot.value.patients.filter(p => WD.clean(p.hospital_no) || WD.clean(p.last))
       .map(p => [patientKey(p), { ...p, hospital_no: WD.clean(p.hospital_no), age: ageNum(p.age) }]));
-  } else toast(`Couldn't load patients: ${boot.reason.message}`, "bad", 10000);
+    state.loaded = true;
+    restored = restoreKept(startedAt);
+    if (restored && firstLoad) toast(`Put back ${restored} change(s) that weren't saved yet. Saving them now.`, "ok", 8000);
+    firstLoad = false;
+  } else {
+    const n = unsentCount();
+    toast(`Couldn't load patients: ${boot.reason.message}${n ? ` ${n} unsaved change(s) are safe on this computer and will be sent when Google answers.` : ""}`, "bad", 12000);
+    if (/reach Google/.test(boot.reason.message)) loadRetry = setTimeout(() => { if (!dlg.open) loadAll(); }, 30000);
+  }
   if (sched.status === "fulfilled") state.schedule = WD.parseSchedule(sched.value.values, { settings: S });
   else toast(`Couldn't load the schedule: ${sched.reason.message}`, "bad", 10000);
   state.loading = false;
-  setStatus(boot.status === "fulfilled" ? `Loaded ${new Date().toLocaleTimeString()}` : "Not loaded");
+  setStatus(boot.status === "fulfilled" ? (restored ? "Saving…" : `Loaded ${new Date().toLocaleTimeString()}`) : "Not loaded");
   renderAll(true);
   if (boot.status === "fulfilled") syncDay();
 }
@@ -239,9 +367,7 @@ async function addFromBlock(text) {
   try { p = WD.parsePatientBlock(text); } catch (e) { toast(e.message, "warn"); return; }
   rememberPatient(p);
   const v = addVisitFor(p);
-  try { await api("wd_save", { patient: pick(p, PATIENT_FIELDS), visit: v ? pick(v, VISIT_FIELDS) : undefined }); setStatus(`Saved ${new Date().toLocaleTimeString()}`); }
-  catch (e) { toast(`Not saved: ${e.message}`, "bad", 9000); }
-  if (v) queueSync(300);
+  await savePatient(p, v);
 }
 
 /* Keeps a pasted WebHOMIS block in Patient Records: blanks are filled from what was saved before, and a
@@ -276,10 +402,8 @@ async function savePatientFromPrint(v, text) {
   }
   rememberPatient(p);
   v.hospital_no = p.hospital_no;
-  try {
-    await api("wd_save", { patient: pick(p, PATIENT_FIELDS), visit: pick(v, VISIT_FIELDS) });
-    toast(`Saved in Patient Records: ${WD.logsheetName(p)} · Hospital No. ${p.hospital_no}.`, "ok", 7000);
-  } catch (e) { toast(`Not saved: ${e.message}`, "bad", 9000); }
+  await savePatient(p, v);
+  if (!keep.get(`p:${patientKey(p)}`)) toast(`Saved in Patient Records: ${WD.logsheetName(p)} · Hospital No. ${p.hospital_no}.`, "ok", 7000);
   return true;
 }
 
@@ -356,7 +480,6 @@ function tickTimers() {
 /* One note per patient (history, PE, medications, plans, flag), kept in the "Patient Notes" tab of the
    Google Sheet. Only the fields that were edited are sent, so two computers don't undo each other. */
 const NOTE_FIELDS = [["history", "Previous history", 5], ["pe", "Physical / neuro exam", 5], ["meds", "Medications", 5], ["plans", "Future plans", 4]];
-const notePending = new Map();                                  // note id -> {field: value} not saved yet
 const hnoOf = v => v.hospital_no || (matchByName(v) || {}).hospital_no || "";
 function findNote(hno, name) {
   if (hno) { const n = state.notes.find(x => x.hospital_no === hno); if (n) return n; }
@@ -366,10 +489,16 @@ function findNote(hno, name) {
 const noteOf = v => findNote(hnoOf(v), v.name);
 const hasNote = n => !!n && NOTE_FIELDS.some(([f]) => WD.clean(n[f]));
 const newId = () => crypto.randomUUID ? crypto.randomUUID() : `n${Date.now()}${Math.random()}`;
-function mergeNotes(rows) {
-  const old = new Map(state.notes.map(n => [n.id, n]));
-  state.notes = rows.map(n => ({ ...n, ...(notePending.get(n.id) || {}) }));
-  for (const id of notePending.keys()) if (!rows.some(n => n.id === id) && old.has(id)) state.notes.push(old.get(id));
+const blankNote = (id, hno, name) => ({ id, hospital_no: hno || "", name, history: "", pe: "", meds: "", plans: "", flag: "", flagged_at: "", updated: "" });
+function mergeNotes(rows, startedAt) {
+  state.notes = rows.map(n => ({ ...n }));
+  const put = (id, hno, name, f) => {
+    let n = state.notes.find(x => x.id === id);
+    if (!n) { n = blankNote(id, hno, name); state.notes.push(n); }
+    Object.assign(n, f);
+  };
+  for (const [key, [at, x]] of savedAt) if (key.startsWith("n:") && at >= startedAt) put(key.slice(2), x.hospital_no, x.name, x.f);
+  for (const id of keep.list("n:")) { const k = keep.get(`n:${id}`); if (k) put(id, k.hospital_no, k.name, k.f); }     // typed, not saved yet
 }
 function noteCell(v) {
   const n = noteOf(v), on = n && n.flag === "1";
@@ -377,37 +506,40 @@ function noteCell(v) {
 }
 function ensureNote(hno, name) {
   let n = findNote(hno, name);
-  if (!n) { n = { id: newId(), hospital_no: hno, name, history: "", pe: "", meds: "", plans: "", flag: "", flagged_at: "", updated: "" }; state.notes.push(n); }
+  if (!n) { n = blankNote(newId(), hno, name); state.notes.push(n); }
   if (hno && !n.hospital_no) { n.hospital_no = hno; queueNote(n, { hospital_no: hno }); }
   return n;
 }
-const noteTimers = {};
 function queueNote(n, fields, now = false) {
   Object.assign(n, fields);
-  notePending.set(n.id, { ...(notePending.get(n.id) || {}), ...fields });
+  const k = keep.get(`n:${n.id}`);
+  keep.set(`n:${n.id}`, { hospital_no: n.hospital_no, name: n.name, f: { ...(k ? k.f : {}), ...fields } });
   noteStatus("Saving…");
-  clearTimeout(noteTimers[n.id]);
-  noteTimers[n.id] = setTimeout(() => sendNote(n), now ? 0 : 900);
+  sendNote(n.id, now ? 0 : 900);
 }
-const noteSending = new Set();
-async function sendNote(n) {
-  const fields = notePending.get(n.id);
-  if (!fields) return;
-  if (noteSending.has(n.id)) { noteTimers[n.id] = setTimeout(() => sendNote(n), 500); return; }   // one at a time, in order
-  noteSending.add(n.id); notePending.delete(n.id);
-  try {
-    await api("note_save", { note: { id: n.id, hospital_no: n.hospital_no, name: n.name, ...fields } });
-    noteStatus(notePending.has(n.id) ? "Saving…" : `Saved ${new Date().toLocaleTimeString()}`);
-  } catch (e) {
-    notePending.set(n.id, { ...fields, ...(notePending.get(n.id) || {}) });      // newer typing wins
-    const old = /unknown action/.test(e.message);
-    noteStatus(old ? "Not saved - update the Google script first" : "Not saved - trying again…", true);
-    if (old) toast("Notes can't be saved yet: the Google script is an older version. See Settings → Set up / update the Google script.", "bad", 9000);
-    else noteTimers[n.id] = setTimeout(() => sendNote(n), 8000);
-  } finally { noteSending.delete(n.id); }
+function sendNote(id, ms = 0) {
+  const key = `n:${id}`;
+  return saveJob(key, async () => {
+    const k = keep.get(key);
+    if (!k) return false;
+    try { await api("note_save", { note: { id, hospital_no: k.hospital_no, name: k.name, ...k.f } }); }
+    catch (e) {
+      if (/unknown action/.test(e.message)) {                    // retrying won't help until the script is updated
+        noteStatus("Not saved - update the Google script first", true);
+        toast("Notes can't be saved yet: the Google script is an older version. See Settings → Set up / update the Google script.", "bad", 9000);
+        return false;
+      }
+      noteStatus("Not saved yet - kept on this computer, trying again…", true); throw e;
+    }
+    const now = keep.get(key), left = Object.fromEntries(Object.entries(now ? now.f : {}).filter(([f, x]) => x !== k.f[f]));   // typed meanwhile
+    savedAt.set(key, [Date.now(), k]);
+    if (Object.keys(left).length) keep.set(key, { ...now, f: left }); else keep.del(key);
+    noteStatus(Object.keys(left).length ? "Saving…" : `Saved ${new Date().toLocaleTimeString()}`);
+  }, ms);
 }
 function noteStatus(t, bad) { const el = $("#note-status"); if (el) { el.textContent = t; el.classList.toggle("bad", !!bad); } }
 function toggleFlag(hno, name) {
+  if (!state.loaded) { toast("Wait until the patients have loaded.", "warn"); return; }
   const n = ensureNote(hno, name), on = n.flag !== "1";
   queueNote(n, { flag: on ? "1" : "", flagged_at: on ? WD.iso(WD.today()) : "" }, true);
   renderLog(); renderPanel();
@@ -421,6 +553,11 @@ function renderPanel() {
   el.hidden = !p; document.body.classList.toggle("panel-open", !!p);
   renderReviewCount();
   if (!p) { el.innerHTML = ""; return; }
+  if (!state.loaded) {                                          // no empty boxes to type in before the real note is here
+    el.innerHTML = `<div class="row"><h2>${p.list ? "For review" : esc(p.name)}</h2><span class="grow"></span><button data-close-panel class="link" aria-label="Close">✕</button></div>
+      <div class="hint">${state.loading ? "Loading this from Google…" : "Notes open when Google answers."}</div>`;
+    return;
+  }
   if (p.list) {
     const fs = flagged();
     el.innerHTML = `<div class="row"><h2>For review · ${fs.length}</h2><span class="grow"></span><button data-close-panel class="link" aria-label="Close">✕</button></div>` +
@@ -436,7 +573,7 @@ function renderPanel() {
       <button id="panel-flag" class="${on ? "on" : ""}" aria-pressed="${on}">⚑ ${on ? "Flagged for review" : "Flag for review"}</button></div>
     ${state.notesOn ? "" : '<div class="sync-line warn">The Google script needs its update before notes can be saved.</div>'}
     ${NOTE_FIELDS.map(([f, label, rows]) => `<label class="f">${label}<textarea data-note="${f}" rows="${rows}">${esc(n[f])}</textarea></label>`).join("")}
-    <div id="note-status" class="hint">${notePending.has(n.id) ? "Saving…" : n.updated ? "Saves by itself." : "Saves by itself as you type."}</div>
+    <div id="note-status" class="hint">${n.id && keep.get(`n:${n.id}`) ? "Saving…" : n.updated ? "Saves by itself." : "Saves by itself as you type."}</div>
     <h2>Visits · ${past.length}</h2>${past.slice(0, 12).map(r => `<div class="hist"><b>${esc(r.visit_date)}</b> · ${esc(r.dx || "-")} · FU ${esc(r.followup || "-")}${timerSecs(r) ? ` · ${Math.max(1, Math.round(timerSecs(r) / 60))} min` : ""}</div>`).join("") || '<div class="hint">None on record.</div>'}`;
 }
 const panelFor = v => ({ hno: hnoOf(v), name: v.name, age_sex: v.age_sex });
@@ -559,6 +696,7 @@ async function deck(dayIso) {
   }
 }
 
+function forgetVisit(id) { const j = jobs.get(`v:${id}`); if (j) { clearTimeout(j.timer); j.tries = 0; } keep.del(`v:${id}`); keep.del(`f:${id}`); }
 function removeSelected() {
   const v = selected();
   if (!v) { toast("Click a row first.", "warn"); return; }
@@ -566,6 +704,7 @@ function removeSelected() {
   if (!confirm(inSheet ? `Remove ${v.name} from this logsheet?\n\nRow ${v.seq} of this clinic's block in OPD Patients will be emptied too.`
                        : `Remove ${v.name} from this logsheet?`)) return;
   state.visits = state.visits.filter(x => x.id !== v.id);
+  forgetVisit(v.id);
   state.sel = null; state.plan = null;
   renderAll();
   if (inSheet) { sync.clears.push({ date: v.visit_date, seq: v.seq, name: v.name }); queueSync(200); }
@@ -599,7 +738,15 @@ function search(q) {
 }
 
 // ------------------------------------------------------------------ print forms
-const printState = v => state.print[v.id] = state.print[v.id] || { lab: false, rx: true, s2: false, tests: new Set(), other: "", rx_meds: "", s2_meds: "", rx_alone: false };
+function printState(v) {
+  if (!state.print[v.id]) {
+    const k = keep.get(`f:${v.id}`) || {};
+    state.print[v.id] = { lab: false, rx: true, s2: false, other: "", rx_meds: "", s2_meds: "", rx_alone: false, ...(k.st || {}), tests: new Set(k.st ? k.st.tests : []) };
+  }
+  return state.print[v.id];
+}
+const keepPrint = v => keep.set(`f:${v.id}`, { t: Date.now(), st: { ...printState(v), tests: [...printState(v).tests] } });
+function dropOldPrints() { for (const id of keep.list("f:")) { const k = keep.get(`f:${id}`); if (!k || Date.now() - k.t > FORMS_DAYS * 864e5) keep.del(`f:${id}`); } }
 function openPrint() {
   const v = selected();
   if (!v) { toast("Click a patient on the logsheet first.", "warn"); return; }
@@ -664,13 +811,14 @@ function openPrint() {
       if (t.id === "p-layout") { S.s2_layout = t.value; saveSettings(); }
       if (t.id === "p-paper") { S.paper = t.value; saveSettings(); }
       if (t.id === "p-orient") { S.rx_orient = t.value; saveSettings(); }
-      sync();
+      sync(); keepPrint(v);
     };
     d.onclick = ev => {
       const t = ev.target;
       if (t.dataset.panel) { Forms.LAB_PANELS[t.dataset.panel].forEach(k => { st.tests.add(k); const cb = d.querySelector(`[data-test="${k}"]`); if (cb) cb.checked = true; }); sync(); }
       if (t.id === "lab-clear") { st.tests.clear(); $$("[data-test]", d).forEach(cb => { cb.checked = false; }); sync(); }
       if (t.id === "p-usemeds") { st.rx_meds = $("#p-rxmeds", d).value = noteOf(v).meds; }
+      if (t.dataset.panel || t.id === "lab-clear" || t.id === "p-usemeds") keepPrint(v);
       if (t.id === "p-go") doPrint(v, st);
       if (t.hasAttribute("data-close")) closeDialog();
     };
@@ -827,9 +975,14 @@ async function syncDay(loud = false) {
     const dropIds = new Set(p.drop.map(v => v.id));
     if (dropIds.size) {
       state.visits = state.visits.filter(v => !dropIds.has(v.id));
+      dropIds.forEach(forgetVisit);
       if (dropIds.has(state.sel)) { state.sel = null; state.plan = null; }
     }
-    if (toSave.size) await api("wd_save", { visits: [...toSave].map(v => pick(v, VISIT_FIELDS)) });
+    if (toSave.size) {
+      const sent = [...toSave].map(v => { keepVisit(v); return pick(v, VISIT_FIELDS); });
+      try { await api("wd_save", { visits: sent }); sent.forEach(visitSaved); }
+      catch (e) { toSave.forEach(v => saveVisit(v)); throw e; }
+    }
     for (const id of dropIds) await api("wd_delete", { id });
 
     // 3. tell
@@ -912,8 +1065,10 @@ function openSettings() {
         connectionTest(url, $("#st-test-out", d)).finally(() => { t.disabled = false; });
       }
       if (t.id === "st-forget") {
-        if (!confirm("Remove the Web app URL and settings from this browser? Patient data in the Google Sheet is not touched.")) return;
-        try { localStorage.removeItem(LS_KEY); } catch { /* ignore */ }
+        const n = unsentCount();
+        if (!confirm(`${n ? `⚠ ${n} change(s) are not saved to the Google Sheet yet and will be LOST.\n\n` : ""}Remove the Web app URL, settings and anything typed but not saved from this browser? Patient data in the Google Sheet is not touched.`)) return;
+        try { localStorage.removeItem(LS_KEY); sessionStorage.removeItem(PLACE_KEY); } catch { /* ignore */ }
+        keep.clearAll(); forgetting = true;
         location.reload();
       }
       if (t.id === "st-save") {
@@ -1009,7 +1164,10 @@ function wire() {
   setTheme(currentTheme());
   $("#btn-reload").onclick = () => loadAll();
   $("#btn-settings").onclick = openSettings;
-  $("#btn-add").onclick = () => { const t = $("#paste").value; if (t.trim()) { addFromBlock(t); $("#paste").value = ""; } };
+  $("#btn-add").onclick = () => { const t = $("#paste").value; if (t.trim()) { addFromBlock(t); $("#paste").value = ""; keep.del("paste"); } };
+  $("#paste").addEventListener("input", ev => ev.target.value ? keep.set("paste", ev.target.value) : keep.del("paste"));
+  window.addEventListener("online", () => { retryNow(); if (!onServer.size && !state.loading && connected() && !dlg.open) loadAll(); });
+  window.addEventListener("pagehide", savePlace);
   $("#btn-copy").onclick = () => { const vs = todays(); vs.length ? copyText(WD.logsheetTsv(vs), `Copied ${vs.length} rows. In OPD Patients click the NAME cell (column B) of the first empty row and paste.`) : toast("No patients on this logsheet yet.", "warn"); };
   $("#btn-sync").onclick = () => syncDay(true);
   $("#btn-print").onclick = openPrint;
@@ -1031,7 +1189,7 @@ function wire() {
     if (f && p) queueNote(ensureNote(p.hno, p.name), { [f]: ev.target.value });
   });
   setInterval(tickTimers, 1000);
-  window.addEventListener("beforeunload", ev => { if (notePending.size || noteSending.size) ev.preventDefault(); });
+  window.addEventListener("beforeunload", ev => { if (unsentCount()) ev.preventDefault(); });
   $("#btn-remove").onclick = removeSelected;
   $("#btn-rawdata").onclick = () => {
     const v = selected();
@@ -1086,7 +1244,7 @@ function wire() {
     const t = ev.target;
     if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA") && t.id !== "paste") return;
     const text = ev.clipboardData && ev.clipboardData.getData("text");
-    if (text && WD.looksLikePatientBlock(text)) { ev.preventDefault(); addFromBlock(text); if (t && t.id === "paste") t.value = ""; }
+    if (text && WD.looksLikePatientBlock(text)) { ev.preventDefault(); addFromBlock(text); if (t && t.id === "paste") { t.value = ""; keep.del("paste"); } }
   });
   dlg.addEventListener("close", () => { dlg.innerHTML = ""; });
 
@@ -1119,7 +1277,22 @@ function selectRow(tr) {
 }
 
 // ------------------------------------------------------------------ start
-wire();
+/* Reload and Back return to the same clinic date, row and notes (this tab only, same day). */
+const PLACE_KEY = "workdash.place";
+let forgetting = false;
+function savePlace() {
+  if (forgetting) return;
+  try { sessionStorage.setItem(PLACE_KEY, JSON.stringify({ day: WD.iso(WD.today()), scope: scope(), date: WD.iso(state.date), sel: state.sel, panel: state.panel })); } catch { /* ignore */ }
+}
+function readPlace() {
+  let p; try { p = JSON.parse(sessionStorage.getItem(PLACE_KEY)); } catch { /* ignore */ }
+  if (!p || p.day !== WD.iso(WD.today()) || p.scope !== scope()) return;
+  state.date = WD.fromIso(p.date) || state.date; state.sel = p.sel; state.panel = p.panel;
+}
 readSetupLink();
+readPlace();
+wire();
+dropOldPrints();
+$("#paste").value = keep.get("paste") || "";
 renderAll(true);
 loadAll();
