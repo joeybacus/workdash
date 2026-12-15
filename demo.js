@@ -26,6 +26,8 @@ const Demo = (() => {
   // ---- patients and past visits (made up)
   const patients = [];
   const visits = [];
+  const notes = [{ id: "demo-note-1", hospital_no: "9000005", name: "MENDOZA, CARMEN", history: "Stroke 2024, left MCA. Hypertension for 10 years.", pe: "Right arm 4/5, gait steady.",
+    meds: "Aspirin 80 mg once a day\nAtorvastatin 40 mg at bedtime", plans: "Repeat lipid profile. Ask about rehab.", flag: "1", flagged_at: WD.iso(WD.today()), updated: "" }];
   const dxs = ["CHRONIC CVD INFARCT, MRS 1", "EPILEPSY, FOCAL", "MIGRAINE WITHOUT AURA", "PARKINSON DISEASE", "CHRONIC ICH, MRS 2", "ESSENTIAL TREMOR"];
   for (let i = 0; i < 10; i++) {
     const [last, first] = [LAST[i], FIRST[i]];
@@ -98,7 +100,8 @@ const Demo = (() => {
           }
           return ok({ written, conflicts, cells, first_row: 39 });
         }
-        case "wd_bootstrap": return ok({ visits: copy(visits), patients: copy(patients) });
+        case "wd_bootstrap": return ok({ visits: copy(visits), patients: copy(patients), notes: copy(notes) });
+        case "note_save": { const i = notes.findIndex(n => n.id === b.note.id); i >= 0 ? Object.assign(notes[i], copy(b.note)) : notes.push(copy(b.note)); return ok(); }
         case "wd_save": {
           if (b.patient) { const i = patients.findIndex(p => p.hospital_no === b.patient.hospital_no); i >= 0 ? patients[i] = copy(b.patient) : patients.push(copy(b.patient)); }
           for (const x of [b.visit, ...(b.visits || [])].filter(Boolean)) { const i = visits.findIndex(v => v.id === x.id); i >= 0 ? visits[i] = copy(x) : visits.push(copy(x)); }

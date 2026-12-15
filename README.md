@@ -14,4 +14,6 @@ Apps Script Web App address (no key), which is kept only in that browser.
 - `core.js` - WebHOMIS parsing, dates, follow-up planning (same rules as `opd_core.py`)
 - `forms.js` - the printed forms (same layouts as `opd_forms.py`)
 - `demo.js` - made-up patients and schedule for trying it out without a Google Sheet
+- `WorkDash.gs` - the one Google script WorkDash needs (a new doctor pastes this and runs `setUp`)
+- `setup.html` - step-by-step setup for a new doctor, and how to update the script
 - `tests.html` - open it to run the checks in the browser

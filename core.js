@@ -7,11 +7,11 @@ const WD = (() => {
   // ---------------------------------------------------------------- defaults
   const DEFAULTS = {
     resident: "DR BACUS", consultant: "DR AMPATI", disposition: "DISCHARGE", followup: "6MOS",
-    prefer_below: 6, hard_cap: 8, before_days: 30, after_months: 6,
+    clinic_day: 2, prefer_below: 6, hard_cap: 8, before_days: 30, after_months: 6,
     count_first_row: 3, count_last_row: 37, placement_first_row: 5, placement_last_row: 12,
     notes_block_date: true, extra_holidays: [],
     // printed forms
-    paper: "Legal 8.5x14", s2_layout: "3 across", lab_per_page: 1,
+    paper: "A4", rx_orient: "landscape", s2_layout: "3 across", lab_per_page: 1,
     classification: "Charity", ward: "OPD", service: "CNS",
     // the prescriber's details come from the private setup link or Settings, never from this public code
     prescriber: "", license_no: "", s2_no: "", s2_issued: "", s2_validity: "", ptr_no: "", prescriber_address: "",
@@ -33,6 +33,9 @@ const WD = (() => {
   const DOW3 = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   const DOW = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
   const TUESDAY = 2;
+  let clinicDay = TUESDAY;             // 0 Sunday .. 6 Saturday; each doctor picks theirs in Settings
+  const setClinicDay = n => { n = parseInt(n, 10); clinicDay = n >= 0 && n <= 6 ? n : TUESDAY; };
+  const dayName = () => DOW[clinicDay];
 
   // ---------------------------------------------------------------- text
   function clean(v) {
@@ -77,7 +80,7 @@ const WD = (() => {
     return new Date(y, m, Math.min(d.getDate(), last));
   }
   function nearestTuesday(d) {
-    let delta = (TUESDAY - d.getDay() + 7) % 7;
+    let delta = (clinicDay - d.getDay() + 7) % 7;
     if (delta > 3) delta -= 7;
     return addDays(d, delta);
   }
@@ -352,12 +355,12 @@ const WD = (() => {
     if (preferred.length) chosen = preferred[0]; else if (capped.length) { chosen = capped[0]; over = true; }
     const near = dayOn(sch, nearestTuesday(target));
     if (near && near.blocked && chosen !== near) warnings.push(`${fmt(near.date, "short")} is blocked (${near.blocked}).`);
-    if (over && chosen) warnings.push(`Every open Tuesday near the target already has ${s.prefer_below}+ patients; ${fmt(chosen.date, "short")} is the nearest under ${s.hard_cap}.`);
+    if (over && chosen) warnings.push(`Every open ${dayName()} near the target already has ${s.prefer_below}+ patients; ${fmt(chosen.date, "short")} is the nearest under ${s.hard_cap}.`);
     if (!chosen) {
       const last = sch.days.length ? sch.days[sch.days.length - 1].date : null;
       if (!sch.days.length) warnings.push("No schedule loaded.");
-      else if (last < target) warnings.push(`The schedule ends on ${fmt(last, "full")}; add Tuesday columns up to ${fmt(nearestTuesday(target), "full")} first.`);
-      else warnings.push(`No Tuesday between ${fmt(earliest, "short")} and ${fmt(latest, "full")} has room under ${s.hard_cap} patients.`);
+      else if (last < target) warnings.push(`The schedule ends on ${fmt(last, "full")}; add ${dayName()} columns up to ${fmt(nearestTuesday(target), "full")} first.`);
+      else warnings.push(`No ${dayName()} between ${fmt(earliest, "short")} and ${fmt(latest, "full")} has room under ${s.hard_cap} patients.`);
     }
     if (chosen && Math.abs(daysBetween(target, chosen.date)) > 21) {
       const wk = Math.floor(Math.abs(daysBetween(target, chosen.date)) / 7);
@@ -376,7 +379,7 @@ const WD = (() => {
     for (const d of future) {
       if (d.blocked && d.names.length) out.push(`${fmt(d.date, "dowShort")}: ${d.names.length} patient(s) decked on a blocked day (${d.blocked}) - move them.`);
       if (d.names.length > s.hard_cap) out.push(`${fmt(d.date, "dowShort")}: ${d.names.length} patients (cap is ${s.hard_cap}).`);
-      if (d.date.getDay() !== TUESDAY) out.push(`${d.header}: is a ${DOW[d.date.getDay()]}, not a Tuesday.`);
+      if (d.date.getDay() !== clinicDay) out.push(`${d.header}: is a ${DOW[d.date.getDay()]}, not a ${dayName()}.`);
     }
     const seen = new Map();
     for (const d of future) for (const [, n] of d.names) {
@@ -504,7 +507,7 @@ const WD = (() => {
     return out;
   }
 
-  return { DEFAULTS, LOG_FIELDS, TUESDAY, clean, stripMarks, nameKey, samePerson, iso, fromIso, today, addDays,
+  return { DEFAULTS, LOG_FIELDS, TUESDAY, DOW, setClinicDay, dayName, clean, stripMarks, nameKey, samePerson, iso, fromIso, today, addDays,
     addMonths, nearestTuesday, ageOn, fmt, parseDate, parseDateTime, parseFollowup, formatFollowup, followupWords,
     looksLikePatientBlock, parsePatientBlock, logsheetName, sexLetter, ageSex, rawdataBlock, logsheetTsv,
     holidayName, colLetter, parseSchedule, dayOn, findInSchedule, addToSchedule, planFollowup, scheduleProblems,

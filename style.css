@@ -93,13 +93,8 @@ label.num { display: flex; flex-direction: column; font-size: 11px; color: var(-
 
 /* logsheet table */
 .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; }
-#log { border-collapse: collapse; width: 100%; min-width: 960px; table-layout: fixed; }   /* column widths: fitCols() in app.js */
+#log { border-collapse: collapse; width: 100%; min-width: 1120px; table-layout: fixed; }   /* column widths: fitCols() in app.js */
 #log th { background: var(--th); text-align: left; font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .02em; color: var(--muted); line-height: 1.25; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: bottom; }
-/* wide screens: the whole table fits, so its header can stay in view while scrolling down */
-@media (min-width: 1000px) {
-  .table-wrap { overflow: visible; }
-  #log thead th { position: sticky; top: var(--top-h, 52px); z-index: 2; box-shadow: 0 1px 0 var(--line); }
-}
 #log td { border-bottom: 1px solid var(--line); padding: 2px 1px; vertical-align: top; }
 #log tr { cursor: pointer; }
 #log tbody tr:hover td { background: var(--hover); }
@@ -183,3 +178,34 @@ dialog::backdrop { background: rgba(15,23,42,.45); }
 .conn-test b { display: inline-block; width: 1.2em; }
 
 @media (max-width: 860px) { .top #status { display: none; } }
+
+/* timer and notes columns */
+#log td.timer, #log td.notes { white-space: nowrap; padding-top: 3px; }
+#log td.timer button, #log td.notes button { border: 0; background: none; padding: 4px 5px; border-radius: 6px; color: var(--muted); font-size: 13px; }
+#log td.timer button:hover, #log td.notes button:hover { background: var(--th); color: var(--ink); }
+#log td.timer .clock { font-variant-numeric: tabular-nums; }
+#log td.timer.on button { color: var(--ok); font-weight: 700; }
+#log td.timer.on.long button { color: var(--bad); }
+#log td.notes .flag.on { color: var(--bar-busy); } #log td.notes .has { color: var(--primary); font-weight: 700; }
+.pill { background: var(--head-field); color: #fff; border: 1px solid rgba(255,255,255,.14); border-radius: 999px; padding: 4px 12px; font-size: 13px; }
+.pill:hover { background: rgba(255,255,255,.2); } .pill.on { background: #f59e0b; border-color: #f59e0b; color: #111; }
+
+/* patient notes panel */
+#panel { position: fixed; right: 0; top: var(--top-h, 52px); bottom: 0; width: min(390px, 100vw); z-index: 4; overflow-y: auto; background: var(--card);
+  border-left: 1px solid var(--line); box-shadow: -6px 0 20px rgba(2,6,23,.12); padding: 16px 18px 28px; display: flex; flex-direction: column; gap: 12px; }
+#panel label.f { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
+#panel textarea { font: inherit; font-size: 14px; font-weight: 400; color: var(--ink); }
+#panel-flag.on { background: #f59e0b; border-color: #f59e0b; color: #111; }
+#note-status.bad { color: var(--bad); font-weight: 600; }
+.rev { display: flex; gap: 8px; align-items: stretch; }
+.rev .open { flex: 1; text-align: left; display: flex; flex-direction: column; gap: 2px; min-width: 0; } .rev .open span { font-size: 12px; color: var(--muted); font-weight: 400; }
+@media (min-width: 1100px) { body.panel-open .layout { margin-right: 390px; } }
+.pa-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; } .pa-row label { flex: 1; min-width: 180px; }
+.dlg a, #sync-line a { color: var(--primary); }
+#sync-line button { padding: 3px 10px; margin-left: 6px; color: var(--ink); }
+input[type=checkbox], input[type=radio] { accent-color: var(--primary); }
+/* timer and notes stay in view when the table scrolls sideways */
+#log td.timer, #log td.notes, #log th:nth-last-child(-n+2) { position: sticky; right: 0; z-index: 1; background: var(--card); }
+#log td.timer, #log th:nth-last-child(2) { right: 64px; }
+#log th:nth-last-child(-n+2) { background: var(--th); }
+#log tr.sel td.timer, #log tr.sel td.notes { background: var(--sel, var(--th)); }

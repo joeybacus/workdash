@@ -14,13 +14,15 @@ function loadSettings() {
   catch { return { ...WD.DEFAULTS, url: "", token: "", demo: false }; }
 }
 const S = loadSettings();
+if (S.forms_v !== 2) { S.paper = "A4"; S.forms_v = 2; }       // once: A4 becomes the usual paper (Legal can still be picked)
+WD.setClinicDay(S.clinic_day);
 function saveSettings() { try { localStorage.setItem(LS_KEY, JSON.stringify(S)); } catch { /* private window */ } }
 const connected = () => S.demo || S.url;
 
 // ------------------------------------------------------------------ state
 const state = {
   date: WD.today(), visits: [], patients: new Map(), schedule: null, sel: null, plan: null,
-  justDecked: null, print: {}, loading: false,
+  justDecked: null, print: {}, loading: false, notes: [], notesOn: true, panel: null,
 };
 const todays = () => state.visits.filter(v => v.visit_date === WD.iso(state.date)).sort((a, b) => (+a.seq || 0) - (+b.seq || 0));
 const selected = () => state.visits.find(v => v.id === state.sel) || null;
@@ -127,7 +129,7 @@ async function api(action, payload = {}) {
 }
 
 const VISIT_FIELDS = ["id", "visit_date", "seq", "hospital_no", "name", "age_sex", "cc", "dx", "other", "nor",
-  "ref_dept", "resident", "consultant", "dispo", "followup", "decked", "log_sig"];
+  "ref_dept", "resident", "consultant", "dispo", "followup", "decked", "log_sig", "timer_start", "timer_secs"];
 const PATIENT_FIELDS = ["hospital_no", "last", "first", "middle", "sex", "birthdate", "age", "religion", "address",
   "logged", "room", "adm_dx", "dx"];
 const pick = (o, fields) => Object.fromEntries(fields.map(f => [f, o[f] === null || o[f] === undefined ? "" : String(o[f])]));
@@ -136,6 +138,7 @@ const saveTimers = {};
 function saveVisit(v, now = false) {
   clearTimeout(saveTimers[v.id]);
   const go = async () => {
+    delete saveTimers[v.id];
     try { await api("wd_save", { visit: pick(v, VISIT_FIELDS) }); setStatus(`Saved ${new Date().toLocaleTimeString()}`); }
     catch (e) { toast(`Not saved: ${e.message}`, "bad", 9000); }
     if (v.visit_date === WD.iso(state.date)) queueSync();
@@ -150,7 +153,10 @@ async function loadAll() {
   setStatus("Loading…");
   const [boot, sched] = await Promise.allSettled([api("wd_bootstrap"), api("schedule")]);
   if (boot.status === "fulfilled") {
-    state.visits = boot.value.visits.map(v => ({ ...v }));
+    const running = new Map(Object.entries(saveTimers).filter(([, t]) => t).map(([id]) => [id, state.visits.find(v => v.id === id)]));
+    state.visits = boot.value.visits.map(v => running.get(v.id) || { ...v });        // keep edits that are still being saved
+    state.notesOn = Array.isArray(boot.value.notes);
+    mergeNotes(boot.value.notes || []);
     // Patient Records rows; rows typed in by hand may have no hospital no. yet (kept under their name)
     state.patients = new Map(boot.value.patients.filter(p => WD.clean(p.hospital_no) || WD.clean(p.last))
       .map(p => [patientKey(p), { ...p, hospital_no: WD.clean(p.hospital_no), age: ageNum(p.age) }]));
@@ -167,7 +173,7 @@ async function reloadSchedule(quiet) {
   try {
     const js = await api("schedule");
     state.schedule = WD.parseSchedule(js.values, { settings: S });
-    if (!quiet) toast(`Schedule read: ${state.schedule.days.length} Tuesdays.`, "ok");
+    if (!quiet) toast(`Schedule read: ${state.schedule.days.length} ${WD.dayName()}s.`, "ok");
   } catch (e) { toast(`Couldn't read the schedule: ${e.message}`, "bad"); }
   renderSchedule(); renderPlan();
 }
@@ -284,32 +290,156 @@ const COLS = [["name", "w-name"], ["age_sex", "w-s"], ["cc", "w-m"], ["dx", "w-d
 function renderLog() {
   const vs = todays();
   $("#log-title").textContent = `OPD logsheet · ${WD.fmt(state.date, "long")} · ${vs.length} patient(s)`;
-  const newCount = vs.filter(v => v.nor === "N").length;
-  $("#count").textContent = `${vs.length} today · ${newCount} new`;
   $("#log-empty").hidden = vs.length > 0;
   $("#log tbody").innerHTML = vs.map(v => `<tr data-id="${esc(v.id)}" class="${v.id === state.sel ? "sel" : ""}">
     ${linked(v) ? `<td class="num" title="Row ${esc(v.seq)} of this clinic's block in OPD Patients">${esc(v.seq)}</td>`
       : `<td class="num off" title="${v.log_sig === "new" ? "Not in OPD Patients yet" : "Only in WorkDash (from the old program) - not in OPD Patients"}">–</td>`}
     ${COLS.map(([f, cls]) => `<td class="${cls}"><textarea data-f="${f}" rows="1" spellcheck="false">${esc(v[f])}</textarea>${
-      f === "followup" && v.decked ? `<div class="decked" title="Decked in the follow-up schedule">Decked ${esc(WD.fmt(WD.fromIso(v.decked), "short"))}</div>` : ""}</td>`).join("")}</tr>`).join("");
-  fitCols(); growAll();
+      f === "followup" && v.decked ? `<div class="decked" title="Decked in the follow-up schedule">Decked ${esc(WD.fmt(WD.fromIso(v.decked), "short"))}</div>` : ""}</td>`).join("")}${timerCell(v)}${noteCell(v)}</tr>`).join("");
+  fitCols(); growAll(); tickTimers(); renderReviewCount();
 }
 const growAll = () => $$("#log textarea").forEach(autoGrow);     // every cell shows its whole text
 
 /* Column widths: the short columns get just enough for their usual words (DISCHARGE, DR AMPATI...),
    and name / complaint / diagnosis / other illness share the rest of the screen width. */
-const COL_PX = [30, 0, 46, 0, 0, 0, 40, 66, 82, 82, 88, 74];
+const COL_PX = [30, 0, 46, 0, 0, 0, 40, 60, 82, 82, 88, 74, 92, 64];
 const COL_SHARE = { 1: .23, 3: .18, 4: .37, 5: .22 };
 function fitCols() {
   const wrap = $(".table-wrap"), table = $("#log");
   if (!wrap || !wrap.clientWidth) return;
-  const W = Math.max(wrap.clientWidth, 960), rest = W - COL_PX.reduce((a, b) => a + b, 0);
+  const W = Math.max(wrap.clientWidth, 1120), rest = W - COL_PX.reduce((a, b) => a + b, 0);
   table.style.width = `${W}px`;
   $$("#log col").forEach((c, i) => { c.style.width = `${COL_PX[i] || Math.floor(rest * COL_SHARE[i])}px`; });
 }
 const linked = v => String(v.log_sig || "").startsWith("[");
 const editingLog = () => !!(document.activeElement && document.activeElement.closest && document.activeElement.closest("#log tbody"));
 function autoGrow(t) { t.style.height = "auto"; t.style.height = `${t.scrollHeight}px`; }
+
+// ------------------------------------------------------------------ timer: how long each patient is seen
+/* timer_secs = minutes already counted (in seconds), timer_start = when the running stretch began. Both are
+   saved with the visit, so a timer keeps counting through a reload or on another computer. One runs at a time. */
+const LONG_SECS = 2 * 3600;                                     // probably forgotten
+const timerSecs = v => (+v.timer_secs || 0) + (v.timer_start ? Math.max(0, Math.floor((Date.now() - Date.parse(v.timer_start)) / 1000)) : 0);
+const clock = s => { const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = String(s % 60).padStart(2, "0"); return h ? `${h}:${String(m).padStart(2, "0")}:${x}` : `${m}:${x}`; };
+function timerCell(v) {
+  const on = !!v.timer_start;
+  return `<td class="timer ${on ? "on" : ""}"><button data-timer title="${on ? "Pause" : "Start"} the timer" aria-label="${on ? "Pause" : "Start"} timer for ${esc(v.name)}">${on ? "❚❚" : "▶"}</button><button data-timer-edit class="clock" title="Click to correct the minutes">${clock(timerSecs(v))}</button></td>`;
+}
+function stopTimer(v) { v.timer_secs = String(timerSecs(v)); v.timer_start = ""; saveVisit(v, true); }
+function toggleTimer(v) {
+  if (v.timer_start) stopTimer(v);
+  else {
+    state.visits.filter(x => x.timer_start && x.id !== v.id).forEach(stopTimer);      // the last patient's time ends here
+    v.timer_start = new Date().toISOString(); saveVisit(v, true);
+  }
+  renderLog();
+}
+function editTimer(v) {
+  const now = Math.round(timerSecs(v) / 60);
+  const ans = prompt(`Minutes spent with ${v.name} (0 clears it):`, String(now));
+  if (ans === null) return;
+  const m = Number(ans.trim());
+  if (!ans.trim() || !Number.isFinite(m) || m < 0 || m > 1440) { toast("Type the minutes as a number, like 15.", "warn"); return; }
+  v.timer_secs = String(Math.round(m * 60)); v.timer_start = ""; saveVisit(v, true); renderLog();
+}
+function tickTimers() {
+  const vs = todays();
+  for (const td of $$("#log td.timer.on")) {
+    const v = vs.find(x => x.id === td.closest("tr").dataset.id); if (!v) continue;
+    const s = timerSecs(v); $(".clock", td).textContent = clock(s); td.classList.toggle("long", s > LONG_SECS);
+  }
+  const done = vs.map(timerSecs).filter(s => s > 0), sum = done.reduce((a, b) => a + b, 0);
+  $("#count").textContent = `${vs.length} today · ${vs.filter(v => v.nor === "N").length} new` + (done.length ? ` · avg ${Math.max(1, Math.round(sum / done.length / 60))} min/patient` : "");
+}
+
+// ------------------------------------------------------------------ patient notes: side panel and review flag
+/* One note per patient (history, PE, medications, plans, flag), kept in the "Patient Notes" tab of the
+   Google Sheet. Only the fields that were edited are sent, so two computers don't undo each other. */
+const NOTE_FIELDS = [["history", "Previous history", 5], ["pe", "Physical / neuro exam", 5], ["meds", "Medications", 5], ["plans", "Future plans", 4]];
+const notePending = new Map();                                  // note id -> {field: value} not saved yet
+const hnoOf = v => v.hospital_no || (matchByName(v) || {}).hospital_no || "";
+function findNote(hno, name) {
+  if (hno) { const n = state.notes.find(x => x.hospital_no === hno); if (n) return n; }
+  const same = state.notes.filter(x => !(hno && x.hospital_no) && WD.nameKey(x.name) === WD.nameKey(name));
+  return same.length === 1 ? same[0] : null;                     // two patients with one name: never guess
+}
+const noteOf = v => findNote(hnoOf(v), v.name);
+const hasNote = n => !!n && NOTE_FIELDS.some(([f]) => WD.clean(n[f]));
+const newId = () => crypto.randomUUID ? crypto.randomUUID() : `n${Date.now()}${Math.random()}`;
+function mergeNotes(rows) {
+  const old = new Map(state.notes.map(n => [n.id, n]));
+  state.notes = rows.map(n => ({ ...n, ...(notePending.get(n.id) || {}) }));
+  for (const id of notePending.keys()) if (!rows.some(n => n.id === id) && old.has(id)) state.notes.push(old.get(id));
+}
+function noteCell(v) {
+  const n = noteOf(v), on = n && n.flag === "1";
+  return `<td class="notes"><button data-flag class="flag ${on ? "on" : ""}" aria-pressed="${!!on}" title="${on ? "Flagged to review - click to clear" : "Flag to review later"}">⚑</button><button data-notes class="${hasNote(n) ? "has" : ""}" title="${hasNote(n) ? "Open this patient's notes" : "Add notes"}">✎</button></td>`;
+}
+function ensureNote(hno, name) {
+  let n = findNote(hno, name);
+  if (!n) { n = { id: newId(), hospital_no: hno, name, history: "", pe: "", meds: "", plans: "", flag: "", flagged_at: "", updated: "" }; state.notes.push(n); }
+  if (hno && !n.hospital_no) { n.hospital_no = hno; queueNote(n, { hospital_no: hno }); }
+  return n;
+}
+const noteTimers = {};
+function queueNote(n, fields, now = false) {
+  Object.assign(n, fields);
+  notePending.set(n.id, { ...(notePending.get(n.id) || {}), ...fields });
+  noteStatus("Saving…");
+  clearTimeout(noteTimers[n.id]);
+  noteTimers[n.id] = setTimeout(() => sendNote(n), now ? 0 : 900);
+}
+const noteSending = new Set();
+async function sendNote(n) {
+  const fields = notePending.get(n.id);
+  if (!fields) return;
+  if (noteSending.has(n.id)) { noteTimers[n.id] = setTimeout(() => sendNote(n), 500); return; }   // one at a time, in order
+  noteSending.add(n.id); notePending.delete(n.id);
+  try {
+    await api("note_save", { note: { id: n.id, hospital_no: n.hospital_no, name: n.name, ...fields } });
+    noteStatus(notePending.has(n.id) ? "Saving…" : `Saved ${new Date().toLocaleTimeString()}`);
+  } catch (e) {
+    notePending.set(n.id, { ...fields, ...(notePending.get(n.id) || {}) });      // newer typing wins
+    const old = /unknown action/.test(e.message);
+    noteStatus(old ? "Not saved - update the Google script first" : "Not saved - trying again…", true);
+    if (old) toast("Notes can't be saved yet: the Google script is an older version. See Settings → Set up / update the Google script.", "bad", 9000);
+    else noteTimers[n.id] = setTimeout(() => sendNote(n), 8000);
+  } finally { noteSending.delete(n.id); }
+}
+function noteStatus(t, bad) { const el = $("#note-status"); if (el) { el.textContent = t; el.classList.toggle("bad", !!bad); } }
+function toggleFlag(hno, name) {
+  const n = ensureNote(hno, name), on = n.flag !== "1";
+  queueNote(n, { flag: on ? "1" : "", flagged_at: on ? WD.iso(WD.today()) : "" }, true);
+  renderLog(); renderPanel();
+}
+const flagged = () => state.notes.filter(n => n.flag === "1").sort((a, b) => (b.flagged_at || "").localeCompare(a.flagged_at || "") || a.name.localeCompare(b.name));
+function renderReviewCount() { const n = flagged().length; $("#review-n").textContent = n; $("#btn-review").classList.toggle("on", n > 0); }
+
+function openPanel(p) { state.panel = p; renderPanel(); }
+function renderPanel() {
+  const el = $("#panel"), p = state.panel;
+  el.hidden = !p; document.body.classList.toggle("panel-open", !!p);
+  renderReviewCount();
+  if (!p) { el.innerHTML = ""; return; }
+  if (p.list) {
+    const fs = flagged();
+    el.innerHTML = `<div class="row"><h2>For review · ${fs.length}</h2><span class="grow"></span><button data-close-panel class="link" aria-label="Close">✕</button></div>` +
+      (fs.length ? fs.map(n => `<div class="rev"><button class="open" data-open-note="${esc(n.id)}"><b>${esc(n.name)}</b><span>${n.hospital_no ? `No. ${esc(n.hospital_no)} · ` : ""}flagged ${esc(n.flagged_at ? WD.fmt(WD.fromIso(n.flagged_at), "short") : "")}</span>${WD.clean(n.plans) ? `<span class="plan">${esc(n.plans.slice(0, 120))}</span>` : ""}</button>
+        <button class="done" data-unflag="${esc(n.id)}" title="Reviewed - clear the flag">✓ Done</button></div>`).join("")
+        : '<div class="hint">Nobody is flagged. Click ⚑ beside a patient to review them later.</div>');
+    return;
+  }
+  const n = findNote(p.hno, p.name) || {}, on = n.flag === "1";
+  const past = priorVisits(p.hno, p.name, "9999");
+  el.innerHTML = `<div class="row"><h2>${esc(p.name)}</h2><span class="grow"></span><button data-close-panel class="link" aria-label="Close">✕</button></div>
+    <div class="row"><span class="hint">${[p.age_sex, p.hno && `No. ${p.hno}`].filter(Boolean).map(esc).join(" · ") || "No hospital no. yet"}</span><span class="grow"></span>
+      <button id="panel-flag" class="${on ? "on" : ""}" aria-pressed="${on}">⚑ ${on ? "Flagged for review" : "Flag for review"}</button></div>
+    ${state.notesOn ? "" : '<div class="sync-line warn">The Google script needs its update before notes can be saved.</div>'}
+    ${NOTE_FIELDS.map(([f, label, rows]) => `<label class="f">${label}<textarea data-note="${f}" rows="${rows}">${esc(n[f])}</textarea></label>`).join("")}
+    <div id="note-status" class="hint">${notePending.has(n.id) ? "Saving…" : n.updated ? "Saves by itself." : "Saves by itself as you type."}</div>
+    <h2>Visits · ${past.length}</h2>${past.slice(0, 12).map(r => `<div class="hist"><b>${esc(r.visit_date)}</b> · ${esc(r.dx || "-")} · FU ${esc(r.followup || "-")}${timerSecs(r) ? ` · ${Math.max(1, Math.round(timerSecs(r) / 60))} min` : ""}</div>`).join("") || '<div class="hint">None on record.</div>'}`;
+}
+const panelFor = v => ({ hno: hnoOf(v), name: v.name, age_sex: v.age_sex });
 
 // ------------------------------------------------------------------ rendering: follow-up planner
 function loadFollowupInputs() {
@@ -376,14 +506,14 @@ function renderSchedule() {
       `<span class="n">${n}</span>${d.blocked ? `<span class="blk">⛔ ${esc(d.blocked)}</span>` : ""}</summary>${body}</details>`);
   }
   const probs = WD.scheduleProblems(sch, S, now);
-  card.innerHTML = `<div class="row"><h2>Follow-up schedule</h2><span class="grow"></span><span class="hint">${sch.days.length} Tuesdays · click a date</span></div>
+  card.innerHTML = `<div class="row"><h2>Follow-up schedule</h2><span class="grow"></span><span class="hint">${sch.days.length} ${WD.dayName()}s · click a date</span></div>
     <div class="sched" id="sched-list">${parts.join("")}</div>
     ${probs.length ? `<details class="problems"><summary>Schedule problems (${probs.length})</summary>${probs.map(p => `<div>${esc(p)}</div>`).join("")}</details>` : ""}`;
   requestAnimationFrame(() => {
     const c = $("#sched-list"), el = c && (c.querySelector("details[open]") || c.querySelector("[data-next]"));
     if (!el) return;
     // Land on a row edge, just under the sticky year label, so no row shows half-hidden behind it.
-    // Show one past Tuesday above "next" for context, unless a just-decked date is open.
+    // Show one past clinic day above "next" for context, unless a just-decked date is open.
     const prev = !el.open && el.previousElementSibling && el.previousElementSibling.tagName === "DETAILS" ? el.previousElementSibling : null;
     const target = prev || el, yr = c.querySelector(".yr");
     c.scrollTop = Math.max(0, target.offsetTop - (yr ? yr.offsetHeight : 0));
@@ -393,6 +523,8 @@ function renderSchedule() {
 function renderAll(withSchedule) {
   renderLog(); loadFollowupInputs(); renderPlan(); renderHistory();
   if (withSchedule) renderSchedule();
+  $("#btn-plan").textContent = `Find ${WD.dayName()}`;
+  if (!$("#panel").contains(document.activeElement)) renderPanel();          // never under someone's typing
   $("#mode").hidden = !S.demo;
 }
 
@@ -467,10 +599,11 @@ function search(q) {
 }
 
 // ------------------------------------------------------------------ print forms
+const printState = v => state.print[v.id] = state.print[v.id] || { lab: false, rx: true, s2: false, tests: new Set(), other: "", rx_meds: "", s2_meds: "", rx_alone: false };
 function openPrint() {
   const v = selected();
   if (!v) { toast("Click a patient on the logsheet first.", "warn"); return; }
-  const st = state.print[v.id] = state.print[v.id] || { lab: false, rx: true, s2: false, tests: new Set(), other: "", rx_meds: "", s2_meds: "", rx_alone: false };
+  const st = printState(v);
   const { warn, note } = patientForVisit(v);
   const fu = v.followup ? `Prints the follow-up: ${esc(v.followup)}${v.decked ? ` (decked ${esc(WD.fmt(WD.fromIso(v.decked), "short"))})` : ""}` : "No follow-up set on the logsheet.";
   const testBoxes = Forms.LAB_SECTIONS.map(([skey, title]) => `<h5>${esc(title)}</h5>` + Forms.LAB_ITEMS.filter(i => i.skey === skey && !i.plain)
@@ -497,6 +630,7 @@ function openPrint() {
     <div class="box" id="box-rx">
       <h4>Rx + Request for Medical Certificate</h4>
       <textarea id="p-rxmeds" rows="4" placeholder="Rx - leave blank to write by hand">${esc(st.rx_meds)}</textarea>
+      ${WD.clean((noteOf(v) || {}).meds) ? '<div><button type="button" class="link" id="p-usemeds">Copy from this patient\'s Medications notes</button> <span class="hint">Check the list before printing.</span></div>' : ""}
       <div class="row"><label><input type="checkbox" id="p-rxalone" ${st.rx_alone ? "checked" : ""}> Second Rx instead of the Med Cert</label><span class="grow"></span><span class="hint">${fu}</span></div>
     </div>
     <div class="box" id="box-s2">
@@ -505,9 +639,10 @@ function openPrint() {
       <div class="row"><select id="p-layout" style="width:280px"><option value="3 across">3 across (Official Triplicate)</option><option value="2x2">2x2, bigger (4th = regular Rx)</option></select>
         <span class="hint">Prints ${esc(S.prescriber)} · Lic. ${esc(S.license_no)} · S2 ${esc(S.s2_no)} - change in Settings.</span></div>
     </div>
-    <div class="row"><select id="p-paper" style="width:180px">${Object.keys(Forms.PAPERS).map(p => `<option>${p}</option>`).join("")}</select>
+    <div class="row"><select id="p-paper" style="width:150px" aria-label="Paper">${Object.keys(Forms.PAPERS).map(p => `<option>${p}</option>`).join("")}</select>
+      <select id="p-orient" style="width:230px" aria-label="Rx + Med Cert direction"><option value="landscape">Rx + Med Cert: landscape</option><option value="portrait">Rx + Med Cert: portrait</option></select>
       <span class="grow"></span><button type="button" data-close>Cancel</button><button type="button" class="primary" id="p-go">Print</button></div>`, d => {
-    $("#p-perpage", d).value = String(S.lab_per_page); $("#p-layout", d).value = S.s2_layout; $("#p-paper", d).value = S.paper;
+    $("#p-perpage", d).value = String(S.lab_per_page); $("#p-layout", d).value = S.s2_layout; $("#p-paper", d).value = S.paper; $("#p-orient", d).value = S.rx_orient;
     const sync = () => {
       st.lab = $("#p-lab", d).checked; st.rx = $("#p-rx", d).checked; st.s2 = $("#p-s2", d).checked;
       $("#box-lab", d).hidden = !st.lab; $("#box-rx", d).hidden = !st.rx; $("#box-s2", d).hidden = !st.s2;
@@ -528,12 +663,14 @@ function openPrint() {
       if (t.id === "p-perpage") { S.lab_per_page = +t.value; saveSettings(); }
       if (t.id === "p-layout") { S.s2_layout = t.value; saveSettings(); }
       if (t.id === "p-paper") { S.paper = t.value; saveSettings(); }
+      if (t.id === "p-orient") { S.rx_orient = t.value; saveSettings(); }
       sync();
     };
     d.onclick = ev => {
       const t = ev.target;
       if (t.dataset.panel) { Forms.LAB_PANELS[t.dataset.panel].forEach(k => { st.tests.add(k); const cb = d.querySelector(`[data-test="${k}"]`); if (cb) cb.checked = true; }); sync(); }
       if (t.id === "lab-clear") { st.tests.clear(); $$("[data-test]", d).forEach(cb => { cb.checked = false; }); sync(); }
+      if (t.id === "p-usemeds") { st.rx_meds = $("#p-rxmeds", d).value = noteOf(v).meds; }
       if (t.id === "p-go") doPrint(v, st);
       if (t.hasAttribute("data-close")) closeDialog();
     };
@@ -554,6 +691,61 @@ function doPrint(v, st) {
   toast(`Print dialog opening - check the printer and ${S.paper.split(" ")[0]} paper, then press Print.`, "ok", 6000);
 }
 
+function printCensus() {
+  const vs = todays();
+  if (!vs.length) { toast("No patients on this logsheet yet.", "warn"); return; }
+  Forms.print(Forms.censusHtml(vs, S, { date: state.date, base: location.href }));
+}
+
+/* Everyone on the logsheet in one print job, using what was typed for each patient in Print forms. */
+const printAll = { rx: true, lab: true, collate: true, copies: 1, skip: new Set() };
+function openPrintAll() {
+  const vs = todays(), o = printAll;
+  if (!vs.length) { toast("No patients on this logsheet yet.", "warn"); return; }
+  const row = v => {
+    const st = printState(v), { patient, warn } = patientForVisit(v), bits = [];
+    bits.push(st.rx_meds.trim() ? "Rx typed" : "Rx blank");
+    bits.push(st.tests.size || st.other.trim() ? `${st.tests.size + (st.other.trim() ? 1 : 0)} lab test(s)` : "no lab tests ticked");
+    if (warn || !patient.hospital_no) bits.push("⚠ details missing");
+    return `<div class="pa-row"><label><input type="checkbox" data-pa="${esc(v.id)}" ${o.skip.has(v.id) ? "" : "checked"}> <b>${esc(v.name)}</b></label><span class="hint">${bits.join(" · ")}</span><button type="button" class="link" data-pa-edit="${esc(v.id)}">Fill in</button></div>`;
+  };
+  openDialog(`<h3>Print all · ${esc(WD.fmt(state.date, "long"))}</h3>
+    <div class="checks"><label><input type="checkbox" id="pa-rx" ${o.rx ? "checked" : ""}> Rx + Med Cert</label><label><input type="checkbox" id="pa-lab" ${o.lab ? "checked" : ""}> Lab request</label></div>
+    <div class="box"><h4>Order</h4>
+      <label><input type="radio" name="pa-order" value="1" ${o.collate ? "checked" : ""}> <b>Collated</b> - each patient's Rx + Med Cert and Lab together, then the next patient</label>
+      <label><input type="radio" name="pa-order" value="0" ${o.collate ? "" : "checked"}> <b>By form</b> - everyone's Rx + Med Cert first, then everyone's Lab</label></div>
+    <div class="box"><h4>Patients</h4>${vs.map(row).join("")}</div>
+    <div class="row"><select id="pa-paper" style="width:150px" aria-label="Paper">${Object.keys(Forms.PAPERS).map(p => `<option ${p === S.paper ? "selected" : ""}>${p}</option>`).join("")}</select>
+      <label class="row">Copies <input type="number" id="pa-copies" min="1" max="5" value="${o.copies}" style="width:64px"></label>
+      <span class="grow"></span><span id="pa-n" class="hint"></span><button type="button" data-close>Cancel</button><button type="button" class="primary" id="pa-go">Print</button></div>`, d => {
+    const chosen = () => vs.filter(v => !o.skip.has(v.id));
+    const count = () => { const n = chosen().length * ((o.rx ? 1 : 0) + (o.lab ? 1 : 0)) * o.copies; $("#pa-n", d).textContent = `${n} page(s)`; $("#pa-go", d).disabled = !n; };
+    d.oninput = ev => {
+      const t = ev.target;
+      if (t.dataset.pa) t.checked ? o.skip.delete(t.dataset.pa) : o.skip.add(t.dataset.pa);
+      if (t.id === "pa-rx") o.rx = t.checked;
+      if (t.id === "pa-lab") o.lab = t.checked;
+      if (t.name === "pa-order") o.collate = t.value === "1";
+      if (t.id === "pa-copies") o.copies = Math.min(5, Math.max(1, parseInt(t.value, 10) || 1));
+      if (t.id === "pa-paper") { S.paper = t.value; saveSettings(); }
+      count();
+    };
+    d.onclick = ev => {
+      const t = ev.target;
+      if (t.hasAttribute("data-close")) closeDialog();
+      if (t.dataset.paEdit) { state.sel = t.dataset.paEdit; state.plan = null; renderAll(); openPrint(); }
+      if (t.id === "pa-go") {
+        if (o.lab && !S.license_no) toast("Your prescriber details are blank - add them in Settings (⚙).", "warn", 8000);
+        const jobs = chosen().map(v => { const st = printState(v); return { visit: v, patient: patientForVisit(v).patient,
+          o: { date: state.date, rx: o.rx, rx_meds: st.rx_meds, rx_alone: st.rx_alone, lab: o.lab, lab_tests: st.tests, lab_other: st.other } }; });
+        const html = Forms.buildMany(jobs, S, { collate: o.collate, copies: o.copies, base: location.href });
+        closeDialog(); Forms.print(html);
+      }
+    };
+    count();
+  });
+}
+
 // ------------------------------------------------------------------ two-way sync with OPD Patients
 /* The clinic's block in OPD Patients (found by its DATE row, wherever it has moved) and this
    logsheet are kept the same: typing in either place shows up in the other. See WD.planDaySync. */
@@ -561,6 +753,12 @@ const sync = { busy: false, again: false, loud: false, clears: [], last: 0, time
 function queueSync(ms = 1500) { clearTimeout(sync.timer); sync.timer = setTimeout(() => syncDay(), ms); }
 function setSyncLine(html, kind = "") { const el = $("#sync-line"); el.className = `sync-line ${kind}`; el.innerHTML = html; }
 const logObj = v => Object.fromEntries(WD.LOG_FIELDS.map(f => [f, WD.clean(v[f])]));
+
+async function addBlock() {
+  const dateIso = WD.iso(state.date);
+  try { await api("log_new", { date_iso: dateIso }); toast(`Added a block for ${fmtDay(state.date)} in OPD Patients.`, "ok"); syncDay(); }
+  catch (e) { toast(`Not added: ${e.message}`, "bad", 9000); }
+}
 
 function guessHno(name) {
   const k = WD.nameKey(name), found = new Set();
@@ -582,7 +780,7 @@ async function syncDay(loud = false) {
       const msg = `Not linked to the Google Sheet: OPD Patients has no block dated ${esc(day)}` +
         (blk.latest_display ? ` (its newest block, C37, is ${esc(blk.latest_display)})` : "") +
         `. Add this clinic's block there and WorkDash fills it in.`;
-      setSyncLine(msg, "warn");
+      setSyncLine(msg + (blk.can_add ? ' <button id="btn-newblock" type="button">Add it for me</button>' : ""), "warn");
       if (loud) toast(msg.replace(/<[^>]+>/g, ""), "warn", 10000);
       return;
     }
@@ -669,6 +867,7 @@ function showSetup() {
     <div class="hint"><b>Easiest:</b> open your private setup link in this browser - it fills in everything below. Otherwise enter the address once on this computer.</div>
     <label class="f">Web app URL (ends in /exec)<input type="url" id="c-url" value="${esc(S.url)}" placeholder="https://script.google.com/macros/s/…/exec"></label>
     <div class="hint">It is saved only in this browser. On a shared computer, use "Forget this computer" in Settings when you're done.</div>
+    <div class="hint">A new doctor with no Google script yet? <a href="setup.html">Set up your own WorkDash</a> - about 10 minutes, once.</div>
     <div class="actions"><button id="c-demo">Try the demo (made-up patients)</button><button class="primary" id="c-go">Connect</button></div>`, d => {
     d.onclick = async ev => {
       if (ev.target.id === "c-demo") { S.demo = true; saveSettings(); closeDialog(); loadAll(); }
@@ -689,14 +888,15 @@ function openSettings() {
     <div class="box"><h4>Connection</h4>
       <label class="f">Web app URL<input type="url" data-s="url" value="${esc(S.url)}"></label>
       <label><input type="checkbox" data-s="demo" ${S.demo ? "checked" : ""}> Demo mode (made-up patients, nothing is sent to Google)</label>
-      <div class="actions"><button id="st-test">Test connection</button></div>
+      <div class="actions"><a href="setup.html" target="_blank" rel="noopener">Set up / update the Google script</a><span class="grow"></span><button id="st-test">Test connection</button></div>
       <div id="st-test-out"></div>
     </div>
     <div class="box"><h4>Logsheet defaults</h4><div class="grid2">
       ${txt("resident", "Resident")}${txt("consultant", "Consultant")}${txt("disposition", "Disposition")}${txt("followup", "Default follow-up")}</div></div>
     <div class="box"><h4>Follow-up decking</h4><div class="grid2">
+      <label class="f">Clinic day<select data-s="clinic_day">${WD.DOW.map((n, i) => `<option value="${i}" ${i === +S.clinic_day ? "selected" : ""}>${n}</option>`).join("")}</select></label><span></span>
       ${num("prefer_below", "Deck when fewer than")}${num("hard_cap", "Never more than")}</div>
-      <label><input type="checkbox" data-s="notes_block_date" ${S.notes_block_date ? "checked" : ""}> A note in row 2 (holiday/event) blocks that Tuesday</label>
+      <label><input type="checkbox" data-s="notes_block_date" ${S.notes_block_date ? "checked" : ""}> A note in row 2 (holiday/event) blocks that clinic day</label>
       <label class="f">Extra dates to skip (yyyy-mm-dd, comma separated)<input type="text" data-s="extra_holidays" value="${esc((S.extra_holidays || []).join(", "))}"></label></div>
     <div class="box"><h4>Printed forms</h4><div class="grid2">
       ${txt("prescriber", "Prescriber (as printed)")}${txt("license_no", "License No.")}${txt("s2_no", "S2 No.")}${txt("ptr_no", "PTR No.")}
@@ -724,6 +924,7 @@ function openSettings() {
           else if (k === "extra_holidays") S[k] = el.value.split(",").map(x => x.trim()).filter(Boolean);
           else S[k] = el.value.trim();
         }
+        S.clinic_day = +S.clinic_day; WD.setClinicDay(S.clinic_day);
         saveSettings(); closeDialog(); toast("Saved.", "ok"); loadAll();
       }
     };
@@ -779,10 +980,12 @@ function readSetupLink() {
   const m = /setup=([A-Za-z0-9_\-+/=]+)/.exec(location.hash);
   if (!m) return;
   try {
-    const js = JSON.parse(atob(m[1].replace(/-/g, "+").replace(/_/g, "/")));
+    const js = JSON.parse(decodeURIComponent(escape(atob(m[1].replace(/-/g, "+").replace(/_/g, "/")))));
     if (js.url) {
       S.url = js.url; S.demo = false;
       for (const k of PRESCRIBER_KEYS) if (typeof js.forms?.[k] === "string" && js.forms[k]) S[k] = js.forms[k];
+      for (const k of ["resident", "consultant"]) if (typeof js.me?.[k] === "string") S[k] = js.me[k];       // from setup.html
+      if (Number.isInteger(js.me?.clinic_day)) { S.clinic_day = js.me.clinic_day; WD.setClinicDay(S.clinic_day); }
       saveSettings(); toast("This computer is now connected to your Google Sheet.", "ok");
     }
   } catch { toast("That setup link is incomplete.", "bad"); }
@@ -810,6 +1013,25 @@ function wire() {
   $("#btn-copy").onclick = () => { const vs = todays(); vs.length ? copyText(WD.logsheetTsv(vs), `Copied ${vs.length} rows. In OPD Patients click the NAME cell (column B) of the first empty row and paste.`) : toast("No patients on this logsheet yet.", "warn"); };
   $("#btn-sync").onclick = () => syncDay(true);
   $("#btn-print").onclick = openPrint;
+  $("#btn-printall").onclick = openPrintAll;
+  $("#btn-census").onclick = printCensus;
+  $("#btn-review").onclick = () => openPanel(state.panel && state.panel.list ? null : { list: true });
+  $("#sync-line").onclick = ev => { if (ev.target.id === "btn-newblock") { ev.target.disabled = true; addBlock(); } };
+  const panel = $("#panel");
+  panel.addEventListener("click", ev => {
+    const t = ev.target.closest("button"), p = state.panel;
+    if (!t || !p) return;
+    if (t.hasAttribute("data-close-panel")) openPanel(null);
+    else if (t.id === "panel-flag") toggleFlag(p.hno, p.name);
+    else if (t.dataset.openNote) { const n = state.notes.find(x => x.id === t.dataset.openNote); if (n) openPanel({ hno: n.hospital_no, name: n.name, age_sex: "" }); }
+    else if (t.dataset.unflag) { const n = state.notes.find(x => x.id === t.dataset.unflag); if (n) toggleFlag(n.hospital_no, n.name); }
+  });
+  panel.addEventListener("input", ev => {
+    const f = ev.target.dataset.note, p = state.panel;
+    if (f && p) queueNote(ensureNote(p.hno, p.name), { [f]: ev.target.value });
+  });
+  setInterval(tickTimers, 1000);
+  window.addEventListener("beforeunload", ev => { if (notePending.size || noteSending.size) ev.preventDefault(); });
   $("#btn-remove").onclick = removeSelected;
   $("#btn-rawdata").onclick = () => {
     const v = selected();
@@ -832,7 +1054,15 @@ function wire() {
   const tbody = $("#log tbody");
   tbody.addEventListener("focusin", ev => selectRow(ev.target.closest("tr")));
   tbody.addEventListener("focusout", () => setTimeout(() => { if (sync.renderLater && !editingLog()) { sync.renderLater = false; renderAll(); } }, 0));
-  tbody.addEventListener("click", ev => selectRow(ev.target.closest("tr")));
+  tbody.addEventListener("click", ev => {
+    const tr = ev.target.closest("tr"), b = ev.target.closest("button"), v = tr && state.visits.find(x => x.id === tr.dataset.id);
+    selectRow(tr);
+    if (!b || !v) return;
+    if (b.hasAttribute("data-timer")) toggleTimer(v);
+    else if (b.hasAttribute("data-timer-edit")) editTimer(v);
+    else if (b.hasAttribute("data-flag")) toggleFlag(hnoOf(v), v.name);
+    else if (b.hasAttribute("data-notes")) openPanel(panelFor(v));
+  });
   tbody.addEventListener("keydown", ev => {          // Enter moves down a row, like the sheet (no line breaks in cells)
     const t = ev.target;
     if (ev.key !== "Enter" || ev.shiftKey || ev.altKey || !t.dataset.f) return;
@@ -847,7 +1077,7 @@ function wire() {
     v[t.dataset.f] = t.value;
     if (t.tagName === "TEXTAREA") autoGrow(t);
     if (t.dataset.f === "followup") loadFollowupInputs();
-    if (t.dataset.f === "nor") $("#count").textContent = `${todays().length} today · ${todays().filter(x => x.nor === "N").length} new`;
+    if (t.dataset.f === "nor") tickTimers();
     saveVisit(v);
   });
 
@@ -884,6 +1114,8 @@ function selectRow(tr) {
   $$("#log tr.sel").forEach(r => r.classList.remove("sel"));
   tr.classList.add("sel");
   loadFollowupInputs(); renderPlan(); renderHistory();
+  const v = selected();
+  if (v && state.panel && !state.panel.list) openPanel(panelFor(v));       // the open panel follows the row you click
 }
 
 // ------------------------------------------------------------------ start

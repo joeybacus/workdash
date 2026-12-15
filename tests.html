@@ -164,7 +164,26 @@ test("forms: lab ticks, escaping, S2 copies, page sizes", () => {
   eq((h.match(/S2 No\.: S2-TEST-0001/g) || []).length, 3); eq((h.match(/ADDRESS: 1 SAMPLE ST/g) || []).length, 3);
   ok(Forms.buildHtml(V, P, { paper: "A4" }, { date: D(2026, 11, 10), lab: true }).includes("@page { size: 8.27in 11.69in; margin: 0; }"));
   eq((Forms.buildHtml(V, P, { paper: "A4", lab_per_page: 2 }, { date: D(2026, 11, 10), lab: true }).match(/LABORATORY REQUEST FORM/g) || []).length, 1);
-  eq((Forms.buildHtml(V, P, { lab_per_page: 2 }, { date: D(2026, 11, 10), lab: true }).match(/LABORATORY REQUEST FORM/g) || []).length, 2);
+  eq((Forms.buildHtml(V, P, { paper: "Legal 8.5x14", lab_per_page: 2 }, { date: D(2026, 11, 10), lab: true }).match(/LABORATORY REQUEST FORM/g) || []).length, 2);
+});
+test("forms: landscape Rx, print all order, census", () => {
+  const job = n => ({ visit: { name: n }, patient: { last: n, hospital_no: "1" }, o: { date: D(2026, 12, 15), rx: true, lab: true } });
+  const jobs = [job("AAA"), job("BBB")], rxOnly = jobs.map(j => ({ ...j, o: { ...j.o, lab: false } }));
+  const LAND = "@page { size: 11.69in 8.27in; margin: 0; }", PORT = "@page { size: 8.27in 11.69in; margin: 0; }";
+  ok(Forms.buildMany(rxOnly, {}, {}).includes(LAND), "Rx alone prints landscape");
+  ok(Forms.buildMany(rxOnly, { rx_orient: "portrait" }, {}).includes(PORT), "portrait choice");
+  const order = h => [...new DOMParser().parseFromString(h, "text/html").querySelectorAll(".sheet")].map(x => (x.querySelector(".lab") ? "lab" : "rx") + (x.textContent.includes("AAA") ? "A" : "B"));
+  const mixed = Forms.buildMany(jobs, {}, { collate: true });
+  ok(mixed.includes(PORT)); eq((mixed.match(/class="turn"/g) || []).length, 2);
+  eq(order(mixed), ["rxA", "labA", "rxB", "labB"]);
+  eq(order(Forms.buildMany(jobs, {}, { collate: false })), ["rxA", "rxB", "labA", "labB"]);
+  eq(order(Forms.buildMany(jobs, {}, { copies: 2 })).length, 8);
+  const c = Forms.censusHtml([{ name: "X <b>", nor: "N" }, { name: "Y", nor: "O" }], {}, { date: D(2026, 12, 15) });
+  ok(c.includes("X &lt;b&gt;") && c.includes("Total: 2") && c.includes("New: 1") && c.includes("size: 11.69in 8.27in"));
+});
+test("clinic day can be another weekday", () => {
+  WD.setClinicDay(4); eq(WD.nearestTuesday(D(2026, 12, 15)).getDay(), 4); eq(WD.dayName(), "Thursday");
+  WD.setClinicDay("x"); eq(WD.dayName(), "Tuesday");
 });
 
 const bad = results.filter(r => r[1]);

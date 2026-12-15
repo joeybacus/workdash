@@ -1,11 +1,14 @@
 /* WorkDash printed forms - Laboratory Request, Rx + Request for Medical Certificate, S2 Rx.
    A port of opd_forms.py: the same layouts, sized with CSS @page so the browser's print
-   dialog lays them out exactly (Legal 8.5x14 or A4, 0.25 in margins). */
+   dialog lays them out exactly (A4 or Legal 8.5x14, 0.35 in margins - inside what office printers reach).
+   Lab request and S2 print portrait; Rx + Med Cert and the census print landscape. When one job mixes
+   both, the landscape pages are turned 90 degrees on portrait paper, so any browser and printer gets
+   them right without changing the orientation half-way. */
 "use strict";
 
 const Forms = (() => {
-  const PAPERS = { "Legal 8.5x14": [8.5, 14.0], "A4": [8.27, 11.69] };
-  const MARGIN_IN = 0.25, DESIGN_W_IN = 8.0;
+  const PAPERS = { "A4": [8.27, 11.69], "Legal 8.5x14": [8.5, 14.0] };
+  const MARGIN_IN = 0.35, RX_LAND_ZOOM = 1.2, DESIGN_W_IN = 8.0;
 
   const esc = s => String(s === null || s === undefined ? "" : s)
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
@@ -62,9 +65,11 @@ const Forms = (() => {
   const CSS = `
 * { box-sizing: border-box; }
 body { margin: 0; font-family: Arial, Helvetica, sans-serif; color: #000; }
-.sheet { padding: var(--margin); page-break-after: always; break-after: page; }
+.sheet { position: relative; overflow: hidden; page-break-after: always; break-after: page; break-inside: avoid; }
+.inner { padding: var(--margin); }
+.turn { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .sheet:last-child { page-break-after: auto; break-after: auto; }
-.page { width: 8in; zoom: var(--zoom); }
+.page { width: 8in; }
 .cb { display: inline-block; position: relative; width: 8px; height: 8px; border: 0.8px solid #000; margin-right: 3px; vertical-align: -1px; text-indent: 0; }
 .cb.on::after { content: "✓"; position: absolute; left: 0px; top: -4px; font-size: 10px; font-weight: bold; line-height: 1; }
 .b { font-weight: bold; } .c { text-align: center; } .r { text-align: right; } .i { font-style: italic; }
@@ -72,9 +77,11 @@ body { margin: 0; font-family: Arial, Helvetica, sans-serif; color: #000; }
 img.logo { display: block; }
 .cut { border-top: 1px dashed #000; margin: 10px 0; height: 0; }
 .lab { border: 1px solid #000; font-size: 8.4px; width: 8in; }
-.lab table { border-collapse: collapse; width: 100%; }
-.lab td { border: 1px solid #000; padding: 1px 4px; vertical-align: top; }
-.lab .hdr td { border: none; }
+.lab table { border-collapse: separate; border-spacing: 0; width: 100%; }
+.lab td { border: 0 solid #000; border-right-width: 1px; border-bottom-width: 1px; padding: 1px 4px; vertical-align: top; }
+.lab tr > td:last-child { border-right-width: 0; }
+.lab table.end > tbody > tr:last-child > td { border-bottom-width: 0; }
+.lab .hdr td { border-bottom-width: 1px; }
 .lab .big { font-size: 15px; text-align: center; padding: 4px; height: 26px; vertical-align: middle; }
 .lab .lbl { font-weight: bold; text-align: center; font-size: 8.4px; }
 .lab .sec { font-weight: bold; text-align: center; border-bottom: 1px solid #000; padding: 1px 0; }
@@ -83,7 +90,7 @@ img.logo { display: block; }
 .lab .it { line-height: 10.6px; padding: 0.7px 0 0.7px 11px; text-indent: -11px; }
 .lab .it.ind { padding-left: 22px; }
 .lab .it.on { font-weight: bold; }
-.lab .grid { display: grid; border-top: 1px solid #000; }
+.lab .grid { display: grid; border-bottom: 1px solid #000; }
 .lab .grid > div { border-right: 1px solid #000; }
 .lab .grid > div:last-child { border-right: none; }
 .lab .sig { font-size: 7px; }
@@ -108,9 +115,18 @@ img.logo { display: block; }
 .rx .norefill { font-weight: bold; font-size: 1.3em; text-align: center; border-bottom: 1px solid #000; margin: 0 -3px; padding-bottom: 2px; }
 .rx .copylbl { text-align: center; }
 .mc { border: 1.2px solid #000; font-size: 9px; }
-.mc table { border-collapse: collapse; width: 100%; }
-.mc td { border: 1px solid #000; padding: 2px 4px; vertical-align: top; }
+.mc table { border-collapse: separate; border-spacing: 0; width: 100%; }
+.mc td { border: 0 solid #000; border-right-width: 1px; border-bottom-width: 1px; padding: 2px 4px; vertical-align: top; }
+.mc tr > td:last-child { border-right-width: 0; }
+.mc tr:last-child > td { border-bottom-width: 0; }
 .mc .h { height: 46px; }
+.census { font-size: 10.5px; }
+.census h1 { font-size: 15px; margin: 0; } .census .sub { font-size: 11px; margin: 2px 0 8px; }
+.census .top { display: flex; align-items: center; gap: 10px; }
+.census table { border-collapse: collapse; width: 100%; } .census thead { display: table-header-group; }
+.census th, .census td { border: 1px solid #000; padding: 3px 5px; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.census th { background: #eee; font-size: 9.5px; -webkit-print-color-adjust: exact; print-color-adjust: exact; } .census tr { break-inside: avoid; }
+.census .foot { margin-top: 10px; display: flex; justify-content: space-between; }
 .mc .ck { white-space: nowrap; display: inline-block; margin-right: 6px; line-height: 13px; }
 `;
 
@@ -137,6 +153,10 @@ img.logo { display: block; }
         `Validity Date: ${e(fs.s2_validity)}`, `PTR No. ${e(fs.ptr_no)}`, `Address: ${e(fs.prescriber_address)}`];
       pres = `<div class="sigline"></div><div class="pres"><div>${lines.join("<br>")}</div><div class="copylbl">${(o.copy_label || "").split(" ").map(esc).join("<br>")}</div></div>`;
     }
+    // a long medicine list gets smaller letters instead of being cut off at the bottom of the form
+    const room = (h - fontPx * (o.s2 ? 29 : 19)) / (fontPx * 1.12 * 1.45), perLine = o.per_line || 42;
+    const need = String(o.meds || "").split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / perLine)), 0);
+    const fit = need > room ? Math.max(.55, Math.sqrt(room / need) * .97) : 1;
     const fu = o.followup ? `<div class="fu"><b>Follow up:</b> ${e(o.followup)}</div>` : "";
     return `
 <div class="rx" style="--fs:${fontPx}px; height:${h}px">
@@ -154,7 +174,7 @@ img.logo { display: block; }
   <div class="body">
     <div class="main">
       <div style="display:flex; gap:6px"><div class="rxsym">Rx</div><div class="addr">ADDRESS: ${c.addr}</div></div>
-      <div class="meds">${esc(o.meds || "")}</div>
+      <div class="meds"${fit < 1 ? ` style="font-size:${(1.12 * fit).toFixed(3)}em"` : ""}>${esc(o.meds || "")}</div>
       ${fu}${pres}
     </div>
     <div class="amt"><div>Amount (to be filled up by Pharmacist On Duty)</div>
@@ -163,7 +183,8 @@ img.logo { display: block; }
 </div>`;
   }
 
-  function medcertBlock(p, c, fs, logo) {
+  function medcertBlock(p, c, fs, logo, extra = 0) {          // extra: spare height shared by the writing spaces
+    const x = k => Math.round(extra * k);
     const sx = WD.sexLetter(p);
     const svc = ["Med", "Pedia", "Surgery", "OB-Gyn", "ENT", "Optha", "Rehab", "Derma"].map(s => `<span class="ck">${box(false)}${s}</span>`).join("");
     const where = ["OPD", "In-Patient", "ER"].map(s => `<span class="ck">${box(s === "OPD")}${s}</span><br>`).join("");
@@ -171,7 +192,7 @@ img.logo { display: block; }
       .map(col => `<div style="flex:1">${col.map(d => `<span class="ck">${box(false)}${d}</span><br>`).join("")}</div>`).join("");
     return `
 <div class="mc"><table>
-  <tr><td colspan="4" style="border:none; border-bottom:1px solid #000"><div style="display:flex; align-items:center; gap:8px">${logoImg(logo, 44)}
+  <tr><td colspan="4"><div style="display:flex; align-items:center; gap:8px">${logoImg(logo, 44)}
     <div class="b c" style="flex:1; font-size:11px">QUIRINO MEMORIAL MEDICAL CENTER<br>REQUEST FOR MEDICAL CERTIFICATE</div></div></td></tr>
   <tr><td style="width:18%; vertical-align:middle">NAME</td>
     <td class="c" style="vertical-align:middle"><span style="display:inline-block; width:38%">${c.last}</span><span style="display:inline-block; width:34%">${c.first}</span><span style="display:inline-block; width:24%">${c.middle}</span><br>
@@ -180,9 +201,9 @@ img.logo { display: block; }
   <tr><td colspan="2">ADDRESS: ${c.addr}</td><td class="c">AGE<br>${c.age}</td><td class="c">SEX<br>${box(sx === "M")}M &nbsp;${box(sx === "F")}F</td></tr>
   <tr><td colspan="2">SERVICE: <b style="margin-left:30px">${e(fs.service)}</b><br>${svc}</td><td colspan="2">${where}</td></tr>
   <tr><td colspan="2" class="h">DATE ADMITTED/ TREATMENT<br><div class="c" style="font-size:14px; margin-top:4px">${c.date_short}</div></td><td colspan="2" class="h">ATTENDING PHYSICIAN</td></tr>
-  <tr><td colspan="4" style="height:70px">DIAGNOSIS (use back if necessary)<br>${c.dx}</td></tr>
-  <tr><td colspan="4" style="height:38px">OPERATION</td></tr>
-  <tr><td colspan="4" style="height:38px">BRIEF CLINICAL HISTORY</td></tr>
+  <tr><td colspan="4" style="height:${70 + x(.4)}px">DIAGNOSIS (use back if necessary)<br>${c.dx}</td></tr>
+  <tr><td colspan="4" style="height:${38 + x(.2)}px">OPERATION</td></tr>
+  <tr><td colspan="4" style="height:${38 + x(.4)}px">BRIEF CLINICAL HISTORY</td></tr>
   <tr><td colspan="4">DISPOSITION<div style="display:flex; margin-top:3px">${disp}</div>Others: _____________________________________________
     <div style="display:flex; justify-content:flex-end; margin-top:8px"><div class="c small" style="border:1px solid #000; padding:2px 10px">Reqs for Medical Cert<br>Rev 0 17 Sept 2012</div></div></td></tr>
 </table></div>`;
@@ -207,7 +228,7 @@ img.logo { display: block; }
     }
     return `
 <div class="lab">
-  <table class="hdr"><tr><td style="width:60px; border-right:1px solid #000">${logoImg(logo, 46)}</td>
+  <table class="hdr"><tr><td style="width:60px">${logoImg(logo, 46)}</td>
     <td class="c b" style="font-size:11px; padding:0"><div style="border-bottom:1px solid #000; padding:3px">QUIRINO MEMORIAL MEDICAL CENTER</div><div style="padding:3px">LABORATORY REQUEST FORM</div></td></tr></table>
   <table>
     <tr><td class="lbl i" style="width:53%">NAME <span style="font-weight:normal">(LAST/FIRST/MIDDLE NAME)</span></td><td class="lbl" style="width:7%">AGE</td><td class="lbl" style="width:7%">SEX</td><td class="lbl" style="width:18%">HOSPITAL NO.</td><td class="lbl">REFERENCE NO.</td></tr>
@@ -221,34 +242,35 @@ img.logo { display: block; }
   <div class="grid" style="grid-template-columns: 25.5% 31.5% 21% 22%">${sections.chem}${sections.immuno}${sections.hema}${sections.micro}</div>
   <div class="grid" style="grid-template-columns: 19.5% 7.5% 12.5% 38.5% 22%">${sections.urine}${sections.fluids}${sections.bank}${sections.cm}${sections.molec}</div>
   <table>
-    <tr><td style="border-left:none; border-right:none"><b>OTHER TEST/S:</b> ${e(other)}</td></tr>
-    <tr><td style="border-left:none; border-right:none" class="i b">☸ These test are FREE for SENIOR CITIZENS; all other tests are subjects to 20% discount
+    <tr><td><b>OTHER TEST/S:</b> ${e(other)}</td></tr>
+    <tr><td class="i b">☸ These test are FREE for SENIOR CITIZENS; all other tests are subjects to 20% discount
       <span style="float:right; font-weight:normal; font-style:normal">Senior Control No./OR No.: ______________________</span></td></tr>
   </table>
-  <table class="sig"><tr>
-    <td style="width:34%; border-left:none"><b>Requesting Physician:</b><div style="margin:4px 0 0 60px"><b>${e(fs.prescriber)}</b><br><u>License No: ${e(fs.license_no)}</u></div><div style="margin-left:60px">Signature over Printed Name (Name Stamp)</div></td>
+  <table class="sig end"><tr>
+    <td style="width:34%"><b>Requesting Physician:</b><div style="margin:4px 0 0 60px"><b>${e(fs.prescriber)}</b><br><u>License No: ${e(fs.license_no)}</u></div><div style="margin-left:60px">Signature over Printed Name (Name Stamp)</div></td>
     <td style="width:33%"><b>Extracted by:</b><br><br><span class="line"></span><br>Signature over Printed Name (Name Stamp)<br>MM/DD/YY / Time: <span class="line" style="min-width:80px"></span></td>
-    <td style="border-right:none"><b>Specimen Received by:</b><br><br><span class="line"></span><br>Signature over Printed Name (Name Stamp)<br>MM/DD/YY / Time: <span class="line" style="min-width:80px"></span></td>
+    <td><b>Specimen Received by:</b><br><br><span class="line"></span><br>Signature over Printed Name (Name Stamp)<br>MM/DD/YY / Time: <span class="line" style="min-width:80px"></span></td>
   </tr></table>
 </div>
 <div class="cut"></div>
-<div class="lab" style="border:1px solid #000"><table class="sig"><tr>
-  <td style="width:17%; border:none; border-right:1px solid #000"><div style="display:flex; align-items:center; gap:4px">${logoImg(logo, 30)}<b>LABORATORY<br>TRANSACTION<br>RECEIPT</b></div></td>
-  <td style="border:none; padding:0"><table>
-    <tr><td style="height:24px; border-top:none; border-left:none"><b>Name:</b> ${c.full}</td><td style="border-top:none"><b>Date &amp; Time of Reciept of Request</b></td><td style="border-top:none; border-right:none"><b>Reference No.:</b></td></tr>
-    <tr><td style="height:24px; border-bottom:none; border-left:none"><b>Claim your result <i>(mm/dd/yy)</i>:</b></td><td style="border-bottom:none"><b>Date Released <i>(mm/dd/yy)</i>:</b></td><td style="border-bottom:none; border-right:none"><b>Laboratory personnel in charge and signature:</b></td></tr>
+<div class="lab"><table class="sig end"><tr>
+  <td style="width:17%"><div style="display:flex; align-items:center; gap:4px">${logoImg(logo, 30)}<b>LABORATORY<br>TRANSACTION<br>RECEIPT</b></div></td>
+  <td style="padding:0"><table class="end">
+    <tr><td style="height:24px; width:30%"><b>Name:</b> ${c.full}</td><td style="width:30%"><b>Date &amp; Time of Reciept of Request</b></td><td><b>Reference No.:</b></td></tr>
+    <tr><td style="height:24px"><b>Claim your result <i>(mm/dd/yy)</i>:</b></td><td><b>Date Released <i>(mm/dd/yy)</i>:</b></td><td><b>Laboratory personnel in charge and signature:</b></td></tr>
   </table></td></tr></table></div>`;
   }
 
-  /** One HTML document with the chosen forms, each on its own page. */
-  function buildHtml(visit, patient, settings, o) {
-    const fs = { ...WD.DEFAULTS, ...settings };
-    const [pw, ph] = PAPERS[fs.paper] || PAPERS["Legal 8.5x14"];
+  const paperOf = fs => PAPERS[fs.paper] || PAPERS.A4;
+
+  /** The pages of one patient: [{land, zoom, html}], Rx + Med Cert first, then S2, then Lab. */
+  function pagesFor(visit, patient, settings, o) {
+    const fs = { ...WD.DEFAULTS, ...settings }, [pw, ph] = paperOf(fs);
     const availW = pw - 2 * MARGIN_IN, availH = ph - 2 * MARGIN_IN;
-    const zoom = availW / DESIGN_W_IN, pageHpx = availH / zoom * 96;
-    const logo = o.logo || "logo.png";
+    const zoom = availW / DESIGN_W_IN, pageHpx = availH / zoom * 96, logo = o.logo || "logo.png";
     const p = { ...patient, dx: visit.dx || patient.dx || "" };   // today's diagnosis from the logsheet wins
-    const date = o.date, c = common(p, date), pages = [];
+    const c = common(p, o.date), pages = [];
+    const port = html => pages.push({ land: false, zoom, html: `<div class="page">${html}</div>` });
     let fu = "";
     const iv = WD.parseFollowup(visit.followup || "");
     if (iv) {
@@ -256,33 +278,73 @@ img.logo { display: block; }
       const decked = WD.fromIso(visit.decked);
       if (decked) fu += " — " + WD.fmt(decked, "med").replace(/^(\w+) /, "$1, ");
     }
-    if (o.lab) {
-      const one = labBlock(c, fs, o.lab_tests || new Set(), o.lab_other || "", logo);
-      const per = (+fs.lab_per_page === 2 && pageHpx > 1180) ? 2 : 1;
-      pages.push(`<div class="sheet"><div class="page">${Array(per).fill(one).join('<div style="height:14px"></div>')}</div></div>`);
-    }
     if (o.rx) {
-      const h = Math.min(760, pageHpx - 10);
-      const left = rxBlock(c, fs, { meds: o.rx_meds, followup: fu, height_px: h, logo });
-      const right = o.rx_alone ? rxBlock(c, fs, { meds: o.rx_meds, followup: fu, height_px: h, logo }) : medcertBlock(p, c, fs, logo);
-      pages.push(`<div class="sheet"><div class="page"><div style="display:flex; gap:8px; align-items:flex-start"><div style="flex:1">${left}</div><div style="flex:1">${right}</div></div></div></div>`);
+      const land = fs.rx_orient !== "portrait", z = land ? RX_LAND_ZOOM : zoom;
+      const h = land ? Math.floor(availW / z * 96) - 6 : Math.min(760, pageHpx - 10);
+      const rx = () => rxBlock(c, fs, { meds: o.rx_meds, followup: fu, height_px: h, logo });
+      const right = o.rx_alone ? rx() : medcertBlock(p, c, fs, logo, land ? Math.max(0, h - 434) : 0);
+      const pair = `<div style="display:flex; gap:${land ? 16 : 8}px; align-items:flex-start"><div style="flex:1 1 0; min-width:0">${rx()}</div><div style="flex:1 1 0; min-width:0">${right}</div></div>`;
+      if (land) pages.push({ land, zoom: z, html: pair }); else port(pair);
     }
     if (o.s2) {
       const labels = ["ORIGINAL COPY", "DUPLICATE COPY", "TRIPLICATE COPY"];
       if (fs.s2_layout === "2x2" && pageHpx > 1000) {
         const h = Math.min(590, (pageHpx - 30) / 2);
-        const cell = x => `<div style="flex:1">${rxBlock(c, fs, { height_px: h, logo, ...x })}</div>`;
+        const cell = x => `<div style="flex:1 1 0; min-width:0">${rxBlock(c, fs, { height_px: h, logo, ...x })}</div>`;
         const row1 = cell({ meds: o.s2_meds, s2: true, copy_label: labels[0] }) + cell({ meds: o.s2_meds, s2: true, copy_label: labels[2] });
         const row2 = cell({ meds: o.s2_meds, s2: true, copy_label: labels[1], banner: "DUPLICATE COPY" }) + cell({ meds: o.rx_meds, followup: fu });
-        pages.push(`<div class="sheet"><div class="page"><div style="display:flex; gap:8px">${row1}</div><div style="height:24px"></div><div style="display:flex; gap:8px">${row2}</div></div></div>`);
+        port(`<div style="display:flex; gap:8px">${row1}</div><div style="height:24px"></div><div style="display:flex; gap:8px">${row2}</div>`);
       } else {
-        const blocks = labels.map(l => `<div style="flex:1; min-width:0">${rxBlock(c, fs, { meds: o.s2_meds, s2: true, copy_label: l, font_px: 8.4, height_px: 590, logo })}</div>`).join("");
-        pages.push(`<div class="sheet"><div class="page"><div style="display:flex; gap:5px">${blocks}</div></div></div>`);
+        port(`<div style="display:flex; gap:5px">${labels.map(l => `<div style="flex:1 1 0; min-width:0">${rxBlock(c, fs, { meds: o.s2_meds, s2: true, copy_label: l, font_px: 8.4, height_px: 590, per_line: 34, logo })}</div>`).join("")}</div>`);
       }
     }
-    const pageCss = `@page { size: ${pw}in ${ph}in; margin: 0; }\n:root { --zoom: ${zoom.toFixed(4)}; --margin: ${MARGIN_IN}in; }`;
-    return `<!doctype html><html><head><meta charset="utf-8"><base href="${esc(o.base || "")}"><title>${esc("OPD forms - " + (visit.name || ""))}</title>` +
-      `<style>${CSS}\n${pageCss}</style></head><body>${pages.join("")}</body></html>`;
+    if (o.lab) {
+      const one = labBlock(c, fs, o.lab_tests || new Set(), o.lab_other || "", logo);
+      const per = (+fs.lab_per_page === 2 && pageHpx > 1180) ? 2 : 1;
+      port(Array(per).fill(one).join('<div style="height:14px"></div>'));
+    }
+    return pages;
+  }
+
+  /** One HTML document from pages; landscape pages are turned when the job also has portrait ones. */
+  function wrap(pages, settings, o) {
+    const [pw, ph] = paperOf({ ...WD.DEFAULTS, ...settings });
+    const allLand = pages.length > 0 && pages.every(p => p.land);
+    const [w, h] = allLand ? [ph, pw] : [pw, ph];
+    const body = pages.map(p => {
+      const inner = `<div class="inner"><div style="zoom:${p.zoom.toFixed(4)}">${p.html}</div></div>`;
+      if (p.flow) return `<div class="inner">${p.html}</div>`;                        // the census runs on to as many pages as it needs
+      const turn = p.land && !allLand ? `<div class="turn" style="width:${ph}in; height:${pw}in; transform:translateX(${pw}in) rotate(90deg)">${inner}</div>` : inner;
+      return `<div class="sheet" style="width:${w}in; height:${(h - .02).toFixed(2)}in">${turn}</div>`;
+    }).join("");
+    const flow = pages.some(p => p.flow);
+    return `<!doctype html><html><head><meta charset="utf-8"><base href="${esc(o.base || "")}"><title>${esc(o.title || "OPD forms")}</title>` +
+      `<style>${CSS}\n@page { size: ${w}in ${h}in; margin: ${flow ? MARGIN_IN + "in" : 0}; }\n:root { --margin: ${flow ? 0 : MARGIN_IN}in; }</style></head><body>${body}</body></html>`;
+  }
+
+  /** The chosen forms of one patient. */
+  const buildHtml = (visit, patient, settings, o) =>
+    wrap(pagesFor(visit, patient, settings, o), settings, { base: o.base, title: "OPD forms - " + (visit.name || "") });
+
+  /** The forms of many patients in one print job. jobs: [{visit, patient, o}].
+      collate true: everything of patient 1, then patient 2...; false: all Rx + Med Cert, then all S2, then all Lab. */
+  function buildMany(jobs, settings, { collate = true, copies = 1, base = "" } = {}) {
+    const pages = [], add = only => { for (const j of jobs) for (let i = 0; i < copies; i++) pages.push(...pagesFor(j.visit, j.patient, settings, only ? { ...j.o, rx: false, s2: false, lab: false, [only]: j.o[only] } : j.o)); };
+    if (collate) add(); else ["rx", "s2", "lab"].forEach(add);
+    return wrap(pages, settings, { base, title: "OPD forms - all patients" });
+  }
+
+  /** The day's census: the logsheet as a landscape table. */
+  function censusHtml(visits, settings, o) {
+    const fs = { ...WD.DEFAULTS, ...settings }, n = k => visits.filter(v => WD.clean(v.nor).toUpperCase()[0] === k).length;
+    const heads = [["#", 3], ["Name", 15], ["Age/ Sex", 5], ["Chief complaint", 11], ["Diagnosis", 18], ["Other illness", 11], ["N/O/R", 4], ["Ref. dept", 6], ["Resident", 7], ["Consultant", 7], ["Disposition", 7], ["Follow-up", 8]];
+    const f = ["name", "age_sex", "cc", "dx", "other", "nor", "ref_dept", "resident", "consultant", "dispo", "followup"];
+    const rows = visits.map((v, i) => `<tr><td>${i + 1}</td>${f.map(k => `<td>${k === "name" ? `<b>${e(v[k])}</b>` : e(v[k])}${k === "followup" && v.decked ? `<br>${esc(WD.fmt(WD.fromIso(v.decked), "short"))}` : ""}</td>`).join("")}</tr>`).join("");
+    return wrap([{ land: true, flow: true, zoom: 1, html: `<div class="census"><div class="top">${logoImg(o.logo || "logo.png", 44)}<div><h1>QUIRINO MEMORIAL MEDICAL CENTER</h1>
+      <div class="sub"><b>${e(fs.service)} OPD CENSUS</b> &nbsp;·&nbsp; ${esc(WD.fmt(o.date, "long"))}</div></div></div>
+      <table><colgroup>${heads.map(([, w]) => `<col style="width:${w}%">`).join("")}</colgroup><thead><tr>${heads.map(([h]) => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table>
+      <div class="foot"><div><b>Total: ${visits.length}</b> &nbsp; New: ${n("N")} &nbsp; Old: ${n("O")} &nbsp; Referral: ${n("R")}</div></div></div>` }],
+      settings, { base: o.base, title: `OPD census ${WD.iso(o.date)}` });
   }
 
   /** Loads the document into a hidden frame and opens the browser's print dialog. */
@@ -298,5 +360,5 @@ img.logo { display: block; }
     document.body.appendChild(f);
   }
 
-  return { PAPERS, LAB_SECTIONS, LAB_ITEMS, LAB_LABELS, LAB_PANELS, buildHtml, print, esc };
+  return { PAPERS, LAB_SECTIONS, LAB_ITEMS, LAB_LABELS, LAB_PANELS, buildHtml, buildMany, censusHtml, print, esc };
 })();

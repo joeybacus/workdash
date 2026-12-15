@@ -17,6 +17,7 @@
     <span id="count" class="muted"></span>
     <span class="grow"></span>
     <span id="mode" class="badge" hidden>DEMO · made-up patients</span>
+    <button id="btn-review" class="pill" title="Patients you flagged to review later">⚑ Review <b id="review-n">0</b></button>
     <span id="status" class="muted small"></span>
     <button id="btn-theme" class="icon" title="Theme: follows this computer" aria-label="Theme">◐</button>
     <button id="btn-reload" class="icon" title="Reload from Google Sheets" aria-label="Reload">⟳</button>
@@ -45,7 +46,7 @@
           <div class="row">
             <label class="num">Months <input type="number" id="fu-months" min="0" max="24" value="6"></label>
             <label class="num">Weeks <input type="number" id="fu-weeks" min="0" max="52" value="0"></label>
-            <button id="btn-plan" class="primary">Find Tuesday</button>
+            <button id="btn-plan" class="primary">Find clinic day</button>
           </div>
           <div id="plan"></div>
         </div>
@@ -61,7 +62,9 @@
           <span class="grow"></span>
           <button id="btn-copy" title="Tab-separated rows for pasting into the logsheet at column B">Copy rows</button>
           <button id="btn-sync" title="Two-way: brings in what was typed in OPD Patients and writes WorkDash's changes back. It also happens by itself.">Sync with Sheet</button>
-          <button id="btn-print" class="primary">Print forms</button>
+          <button id="btn-census" title="The day's logsheet as a landscape table">Print census</button>
+          <button id="btn-printall" title="Rx + Med Cert and Lab forms for everyone on this logsheet">Print all</button>
+          <button id="btn-print" class="primary" title="Forms for the selected patient">Print forms</button>
         </div>
         <div class="row small-buttons">
           <button id="btn-rawdata" class="link" title="For RawData!A5 in the Google Sheet">RawData block</button>
@@ -70,10 +73,10 @@
         <div id="sync-line" class="sync-line"></div>
         <div class="table-wrap">
           <table id="log">
-            <colgroup><col><col><col><col><col><col><col><col><col><col><col><col></colgroup>
+            <colgroup><col><col><col><col><col><col><col><col><col><col><col><col><col><col></colgroup>
             <thead><tr>
               <th>#</th><th>Name</th><th>Age/ Sex</th><th>Chief complaint</th><th>Diagnosis</th><th>Other illness</th>
-              <th>N/O/R</th><th>Ref. dept</th><th>Resident</th><th>Consultant</th><th>Disposition</th><th>Follow-up</th>
+              <th>N/O/R</th><th>Ref. dept</th><th>Resident</th><th>Consultant</th><th>Disposition</th><th>Follow-up</th><th title="How long you have been seeing this patient">Timer</th><th title="Flag to review later, and patient notes">Notes</th>
             </tr></thead>
             <tbody></tbody>
           </table>
@@ -83,6 +86,7 @@
     </div>
   </main>
 
+  <aside id="panel" aria-label="Patient notes" hidden></aside>
   <dialog id="dlg"></dialog>
   <div id="toasts" aria-live="polite"></div>
 
