@@ -289,7 +289,7 @@ async function loadAll() {
     toast(`Couldn't load patients: ${boot.reason.message}${n ? ` ${n} unsaved change(s) are safe on this computer and will be sent when Google answers.` : ""}`, "bad", 12000);
     if (/reach Google/.test(boot.reason.message)) loadRetry = setTimeout(() => { if (!dlg.open) loadAll(); }, 30000);
   }
-  if (sched.status === "fulfilled") state.schedule = WD.parseSchedule(sched.value.values, { settings: S });
+  if (sched.status === "fulfilled") state.schedule = readSchedule(sched.value);
   else toast(`Couldn't load the schedule: ${sched.reason.message}`, "bad", 10000);
   state.loading = false;
   setStatus(boot.status === "fulfilled" ? (restored ? "Saving…" : `Loaded ${new Date().toLocaleTimeString()}`) : "Not loaded");
@@ -297,10 +297,13 @@ async function loadAll() {
   if (boot.status === "fulfilled") syncDay();
 }
 
+/** The schedule plus where it came from, so the page can always say which tab it reads and decks into. */
+const readSchedule = js => ({ ...WD.parseSchedule(js.values, { settings: S }), tab: js.tab || "", file: js.file || "" });
+
 async function reloadSchedule(quiet) {
   try {
     const js = await api("schedule");
-    state.schedule = WD.parseSchedule(js.values, { settings: S });
+    state.schedule = readSchedule(js);
     if (!quiet) toast(`Schedule read: ${state.schedule.days.length} ${WD.dayName()}s.`, "ok");
   } catch (e) { toast(`Couldn't read the schedule: ${e.message}`, "bad"); }
   renderSchedule(); renderPlan();
@@ -644,6 +647,7 @@ function renderSchedule() {
   }
   const probs = WD.scheduleProblems(sch, S, now);
   card.innerHTML = `<div class="row"><h2>Follow-up schedule</h2><span class="grow"></span><span class="hint">${sch.days.length} ${WD.dayName()}s · click a date</span></div>
+    ${sch.tab ? `<div class="hint">Reads and decks into the tab <b>${esc(sch.tab)}</b>${sch.file ? ` in ${esc(sch.file)}` : ""}</div>` : ""}
     <div class="sched" id="sched-list">${parts.join("")}</div>
     ${probs.length ? `<details class="problems"><summary>Schedule problems (${probs.length})</summary>${probs.map(p => `<div>${esc(p)}</div>`).join("")}</details>` : ""}`;
   requestAnimationFrame(() => {
@@ -1019,6 +1023,7 @@ function showSetup() {
     <div>WorkDash keeps your patients in your Google Sheet, through the <b>OPD Schedule Web App</b>.</div>
     <div class="hint"><b>Easiest:</b> open your private setup link in this browser - it fills in everything below. Otherwise enter the address once on this computer.</div>
     <label class="f">Web app URL (ends in /exec)<input type="url" id="c-url" value="${esc(S.url)}" placeholder="https://script.google.com/macros/s/…/exec"></label>
+    <div class="hint">Already use WorkDash on another computer? Don't set it up again. Use the same setup link here.</div>
     <div class="hint">It is saved only in this browser. On a shared computer, use "Forget this computer" in Settings when you're done.</div>
     <div class="hint">A new doctor with no Google script yet? <a href="setup.html">Set up your own WorkDash</a> - about 10 minutes, once.</div>
     <div class="actions"><button id="c-demo">Try the demo (made-up patients)</button><button class="primary" id="c-go">Connect</button></div>`, d => {
@@ -1116,7 +1121,7 @@ async function connectionTest(url, out) {
   const body = JSON.stringify({ action: "schedule" });
   let p, s;
   try {
-    p = await step("Normal route (POST)", async () => { const js = await withTimeout(viaFetch(body), 60000); if (!js.ok) throw new Error(js.error || "Google said no"); return "answered"; });
+    p = await step("Normal route (POST)", async () => { const js = await withTimeout(viaFetch(body), 60000); if (!js.ok) throw new Error(js.error || "Google said no"); return `answered, schedule tab: ${js.tab}`; });
     s = await step("Backup route (script tag)", async () => { const js = await withTimeout(viaScriptTag(body), 60000); if (!js.ok) throw new Error(js.error || "Google said no"); return "answered"; });
   } finally { S.url = saved; }
   let verdict;

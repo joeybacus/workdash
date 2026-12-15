@@ -21,39 +21,54 @@
     <h1>Set up your own WorkDash</h1>
     <p>You need a Google account and about 10 minutes, once. You get your own Google Sheet and your own patients. Nothing is shared with other doctors.</p>
 
-    <div class="card"><h2>1. Make your Google Sheet and add the script</h2><ol>
+    <div class="card"><h2>Already use WorkDash on another computer?</h2>
+      <p>Don't do these steps again. Open your own setup link on this computer, and it connects to the same patients and the same schedule.</p>
+      <p id="already" class="warn" hidden>This browser is already connected to a WorkDash. Finishing step 5 will replace that connection.</p></div>
+
+    <div class="card"><h2>1. Your clinic and follow-up schedule</h2>
+      <label class="f">Clinic day<select id="day"><option value="1">Monday</option><option value="2" selected>Tuesday</option><option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option><option value="0">Sunday</option></select></label>
+      <p><b>Do you already have a follow-up schedule in Google Sheets?</b></p>
+      <label><input type="radio" name="own" value="no"> No, make a blank one for me</label>
+      <label><input type="radio" name="own" value="yes"> Yes, use mine</label>
+      <div id="mine" hidden><div class="g">
+        <label class="f">Link of the schedule<input type="url" id="slink" placeholder="https://docs.google.com/spreadsheets/d/…/edit"></label>
+        <label class="f">Name of the tab, as written at the bottom of the sheet<input type="text" id="stab" placeholder="SANTOS (Tues AM)"></label></div>
+        <p class="hint">WorkDash reads this tab, and adds a patient's name to it when you click Deck. It changes no other tab in that file. Your Google account needs Editor access to it.</p>
+        <p class="hint">The tab needs one column per clinic day: the date in row 1 starting at column B, holidays or notes in row 2, and names from row 3 down. WorkDash adds new names in rows 5 to 12.</p></div></div>
+
+    <div class="card"><h2>2. Make your Google Sheet and add the script</h2><ol>
       <li>Open <a href="https://sheets.new" target="_blank" rel="noopener">a new blank Google Sheet</a> and name it, for example "My OPD".</li>
       <li>In the sheet, choose <b>Extensions → Apps Script</b>.</li>
-      <li>Delete what is in <b>Code.gs</b>, then copy the script here and paste it there.</li></ol>
-      <div class="row"><button class="primary" id="copy">Copy the script</button><span id="copied" class="hint" role="status"></span></div>
-      <p class="hint">Clinic not on Tuesday? Change the word Tuesday near the top of the script to your clinic day.</p></div>
+      <li>Come back here and click <b>Copy my script</b>. Your answers from step 1 are already in it.</li>
+      <li>Delete what is in <b>Code.gs</b>, then paste the script there.</li></ol>
+      <div class="row"><button class="primary" id="copy">Copy my script</button><span id="copied" class="hint" role="status"></span></div></div>
 
-    <div class="card"><h2>2. Let it make your tabs</h2><ol>
+    <div class="card"><h2>3. Let it make your tabs</h2><ol>
       <li>Click <b>Save</b> (the disk icon).</li>
       <li>Beside <b>Debug</b>, choose <b>setUp</b> from the list, then click <b>Run</b>.</li>
       <li>Google asks for permission. Choose your account. If it says "Google hasn't verified this app", click <b>Advanced → Go to (your project)</b>, then <b>Allow</b>. You are giving permission to your own copy of the script.</li>
-      <li>Your sheet now has the tabs OPD Patients, Follow-up Schedule, WorkDash Visits, Patient Records and Patient Notes.</li></ol></div>
+      <li>Your sheet now has the tabs OPD Patients, WorkDash Visits, Patient Records and Patient Notes<span id="blanktab">, plus a blank Follow-up Schedule</span>.</li>
+      <li>If a red message appears about your schedule, the link or the tab name is wrong. Fix it in step 1, copy the script again, paste it over the old one, and run setUp again.</li></ol></div>
 
-    <div class="card"><h2>3. Turn it on</h2><ol>
+    <div class="card"><h2>4. Turn it on</h2><ol>
       <li>Click <b>Deploy → New deployment</b>. Click the gear and choose <b>Web app</b>.</li>
       <li>Execute as: <b>Me</b>. Who has access: <b>Anyone</b>. Click <b>Deploy</b>.</li>
       <li>Copy the <b>Web app URL</b>. It ends in <code>/exec</code>.</li></ol></div>
 
-    <div class="card"><h2>4. Connect</h2>
+    <div class="card"><h2>5. Connect</h2>
       <label class="f">Web app URL<input type="url" id="url" placeholder="https://script.google.com/macros/s/…/exec"></label>
       <div class="g">
         <label class="f">Your name on the logsheet<input type="text" id="res" placeholder="DR SANTOS"></label>
-        <label class="f">Usual consultant<input type="text" id="con" placeholder="DR REYES"></label>
-        <label class="f">Clinic day<select id="day"><option value="1">Monday</option><option value="2" selected>Tuesday</option><option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option><option value="0">Sunday</option></select></label></div>
+        <label class="f">Usual consultant<input type="text" id="con" placeholder="DR REYES"></label></div>
       <div class="row wrap"><button class="primary" id="go">Connect this browser</button><button id="mk">Copy my setup link</button><span id="msg" class="hint" role="status"></span></div>
+      <p class="hint">After connecting, the Follow-up schedule box in WorkDash shows the name of the tab it uses. Check that it is the right one.</p>
       <p class="hint">Open your setup link once on each computer you use. Then add your license and PTR numbers in WorkDash under Settings (⚙), so they print on the forms.</p></div>
 
     <div class="card"><h2>Keep the link private</h2>
-      <p>There is no password. Anyone who has your Web app URL or setup link can open and change your patient list. Don't post it in a group chat. On a shared computer, use <b>Settings → Forget this computer</b> when you finish.</p></div>
+      <p>There is no password. Anyone who has your Web app URL or setup link can open and change your patient list and read your follow-up schedule. Don't post it in a group chat. On a shared computer, use <b>Settings → Forget this computer</b> when you finish.</p></div>
 
     <div class="card"><h2>Already set up? Update the script</h2><ol>
-      <li>Open your Apps Script and note the lines under <b>YOUR SETTINGS</b>.</li>
-      <li>Copy the script from step 1, paste it over the old one, and put your settings back.</li>
+      <li>Answer step 1 again, click <b>Copy my script</b> in step 2, and paste it over the old script. If <b>OPD_ID</b> in your old script was filled in, copy that line into the new one first.</li>
       <li><b>Save</b>, then <b>Deploy → Manage deployments → pencil → Version: New version → Deploy</b>. Don't use "New deployment", because that changes your URL.</li></ol></div>
   </main>
   <script>
@@ -61,7 +76,44 @@
     let script = "";
     fetch("WorkDash.gs", { cache: "no-cache" }).then(r => { if (!r.ok) throw 0; return r.text(); }).then(t => { script = t; }).catch(() => { $("copied").textContent = "The script didn't load. Reload this page."; });
     const copy = async (text, el, ok) => { try { await navigator.clipboard.writeText(text); el.textContent = ok; } catch { el.textContent = "The browser didn't allow copying. Click the button again."; } };
-    $("copy").onclick = () => script && copy(script, $("copied"), "Copied. Paste it into Code.gs.");
+    const own = () => (document.querySelector("input[name=own]:checked") || {}).value || "";
+    // Answers stay in this tab while the doctor goes back and forth to Google
+    const KEEP = "workdash.setup";
+    function answersChanged() {
+      $("mine").hidden = own() !== "yes"; $("blanktab").hidden = own() === "yes"; $("copied").textContent = "";
+      try { sessionStorage.setItem(KEEP, JSON.stringify({ own: own(), day: $("day").value, link: $("slink").value, tab: $("stab").value })); } catch { /* private window */ }
+    }
+    try {
+      const k = JSON.parse(sessionStorage.getItem(KEEP) || "null");
+      if (k) { $("day").value = k.day; $("slink").value = k.link; $("stab").value = k.tab; const r = document.querySelector(`input[name=own][value="${k.own === "yes" ? "yes" : "no"}"]`); if (k.own) r.checked = true; }
+      $("already").hidden = !JSON.parse(localStorage.getItem("workdash.settings.v1") || "{}").url;
+    } catch { /* ignore */ }
+    for (const el of [$("day"), $("slink"), $("stab"), ...document.querySelectorAll("input[name=own]")]) el.oninput = answersChanged;
+    answersChanged();
+
+    /** The script with this doctor's answers written into YOUR SETTINGS. */
+    function myScript() {
+      const set = { CLINIC_DAY: $("day").selectedOptions[0].textContent };
+      if (!own()) throw new Error("Answer step 1 first: do you already have a follow-up schedule?");
+      if (own() === "yes") {
+        const m = /^https:\/\/docs\.google\.com\/spreadsheets\/(?:u\/\d+\/)?d\/([\w-]{20,})/.exec($("slink").value.trim()), tab = $("stab").value.trim();
+        if (!m) throw new Error("The schedule link in step 1 isn't a Google Sheets link. Open the schedule and copy the address at the top of the browser.");
+        if (!tab) throw new Error("Type the name of the schedule's tab in step 1.");
+        set.SCHEDULE_ID = m[1]; set.TAB = tab;
+      }
+      let out = script;
+      for (const [k, v] of Object.entries(set)) {
+        const line = new RegExp(`^const ${k} = "[^"\\n]*";`, "m");
+        if (!line.test(out)) throw new Error("The script couldn't be filled in. Reload this page.");
+        out = out.replace(line, () => `const ${k} = ${JSON.stringify(v)};`);
+      }
+      return out;
+    }
+    $("copy").onclick = () => {
+      if (!script) return;
+      try { copy(myScript(), $("copied"), own() === "yes" ? `Copied, set to use the tab "${$("stab").value.trim()}". Paste it into Code.gs.` : "Copied. Paste it into Code.gs."); }
+      catch (e) { $("copied").textContent = e.message; }
+    };
     function link() {
       const url = $("url").value.trim(), resident = $("res").value.trim();
       if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url)) { $("msg").textContent = "That isn't a Web app URL. It starts with https://script.google.com/macros/s/ and ends in /exec."; return ""; }

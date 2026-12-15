@@ -4,8 +4,9 @@
  * the follow-up schedule, visits and timers, Patient Records and Patient Notes.
  *
  * NEW DOCTOR - follow the steps at joeybacus.github.io/workdash/setup.html :
- *   1. Make a blank Google Sheet, then Extensions > Apps Script. Paste this whole file, Save.
- *   2. Change CLINIC_DAY below if your clinic isn't on Tuesday.
+ *   1. Make a blank Google Sheet. Answer the questions on setup.html (clinic day, and the link and
+ *      tab of your follow-up schedule if you have one). It fills in YOUR SETTINGS below for you.
+ *   2. In the sheet: Extensions > Apps Script. Paste the whole script, Save.
  *   3. Choose "setUp" beside Run, press Run, and allow access. It makes every tab you need.
  *   4. Deploy > New deployment > Web app. Execute as: Me. Who has access: Anyone. Deploy.
  *   5. Paste the Web app URL (ends in /exec) into setup.html to connect your browser.
@@ -63,7 +64,12 @@ const WD_NOTES = "Patient Notes";
 const NOTE_COLS = ["id", "hospital_no", "name", "flag", "flagged_at", "history", "pe", "meds", "plans", "updated"];
 const NOTE_HEADS = ["id", "Hospital No.", "Name", "For review (1 = yes)", "Flagged on", "Previous history", "PE", "Medications", "Future plans", "Last updated"];
 
-function book_(id) { return id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActiveSpreadsheet(); }
+// id: "" = the sheet this script is in; otherwise the other file's ID or its whole link
+function book_(id) {
+  if (!id) return SpreadsheetApp.getActiveSpreadsheet();
+  const m = /\/d\/([\w-]+)/.exec(id);
+  return SpreadsheetApp.openById(m ? m[1] : id);
+}
 
 function json_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj))
@@ -129,7 +135,7 @@ function handle_(body) {
     const sh = sheet_();
     if (body.action === "schedule") {
       const values = sh.getRange(1, 1, READ_ROWS, sh.getLastColumn()).getDisplayValues();
-      return { ok: true, tab: TAB, values: values };
+      return { ok: true, tab: TAB, file: sh.getParent().getName(), values: values };
     }
     if (body.action === "deck") return deck_(sh, body);
     return { ok: false, error: "unknown action" };
@@ -476,9 +482,35 @@ function wdImport_(body) {
 }
 
 // ---- first-time setup for a new doctor --------------------------------------------
+// Your own schedule (SCHEDULE_ID is filled in) is only checked, never created: a wrong link or tab name
+// must stop here with a clear message, not end up as a blank schedule that looks like lost patients.
+function checkSchedule_() {
+  let book;
+  try { book = book_(SCHEDULE_ID); } catch (err) {
+    throw new Error("Can't open your follow-up schedule. Check its link, and that this Google account can edit it.");
+  }
+  const sh = book.getSheetByName(TAB);
+  if (!sh) {
+    throw new Error('There is no tab named "' + TAB + '" in "' + book.getName() + '". Its tabs are: ' +
+      book.getSheets().map(function (s) { return s.getName(); }).join(" | ") + ". Copy the right name into TAB at the top.");
+  }
+  const width = sh.getLastColumn();
+  const heads = width > 1 ? sh.getRange(1, 2, 1, width - 1).getDisplayValues()[0] : [];
+  const dates = heads.filter(function (h) {
+    return /^([A-Za-z]{3,9}\.?\s+\d{1,2}(st|nd|rd|th)?(,?\s*\d{4})?|\d{1,2}\/\d{1,2}(\/\d{2,4})?)$/.test(String(h).trim());
+  });
+  if (!dates.length) {
+    throw new Error('The tab "' + TAB + '" has no clinic dates in row 1 (from column B), so WorkDash can\'t use it as a schedule.');
+  }
+  if (!sh.getRange(PLACE_FIRST_ROW, width).canEdit()) {
+    throw new Error('This Google account can\'t edit the tab "' + TAB + '". Ask the owner of "' + book.getName() + '" for Editor access.');
+  }
+  return book;
+}
+
 // Run once from the editor. It only makes tabs that are missing; it never changes one that exists.
 function setUp() {
-  const opd = book_(OPD_ID), sched = book_(SCHEDULE_ID);
+  const sched = SCHEDULE_ID ? checkSchedule_() : book_(""), opd = book_(OPD_ID);
   if (!opd.getSheetByName(OPD_TAB)) {
     const sh = opd.insertSheet(OPD_TAB, 0);
     sh.getRange("A1").setValue("OPD PATIENTS").setFontSize(16).setFontWeight("bold");
@@ -502,7 +534,7 @@ function setUp() {
   }
   wdSheets_();
   SpreadsheetApp.flush();
-  Logger.log("Done. Now: Deploy > New deployment > Web app.");
+  Logger.log('Done. Follow-up schedule: tab "' + TAB + '" in "' + sched.getName() + '". Now: Deploy > New deployment > Web app.');
 }
 
 // Adds an empty block for a clinic day on top of the others (rows 34-51), like inserting it by hand.
